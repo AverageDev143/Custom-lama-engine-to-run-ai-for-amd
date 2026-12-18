@@ -150,6 +150,7 @@ def main() -> int:
     phase = "loading"
     log(f"Started model server PID {server.pid}; monitoring every {args.poll_seconds:g}s.")
     log(f"RAM stop thresholds: loading={args.load_free_mib} MiB, running={args.run_free_mib} MiB.")
+    last_status = 0.0
 
     try:
         while server.poll() is None:
@@ -190,6 +191,10 @@ def main() -> int:
             log_line = f"phase={phase} free_ram={free_mib:.0f}MiB/{total_mib:.0f}MiB"
             if rss_mib is not None:
                 log_line += f" server_rss={rss_mib:.0f}MiB"
+            now = time.monotonic()
+            if now - last_status >= 10:
+                log(log_line)
+                last_status = now
             if free_mib < threshold:
                 log(f"SAFETY TRIP: {log_line}; minimum={threshold}MiB. Stopping model before memory pressure worsens.")
                 stop_process(server, "model server")
