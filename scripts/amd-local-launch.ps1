@@ -43,7 +43,7 @@ if ($Context -lt 512 -or $Parallel -lt 1) { throw "Context must be >= 512 and Pa
 $preflight = Join-Path $PSScriptRoot "preflight-model.py"
 $preflightArgs = @($preflight, (Resolve-Path $Model).Path, "--requested-context", "$Context", "--json")
 if ($AllowLowMemory) { $preflightArgs += "--allow-low-memory" }
-$preflightJson = (& $pythonCommand.Exe @($pythonCommand.Args) @preflightArgs) -join [Environment]::NewLine
+$preflightJson = (& $pythonCommand.Exe @pythonArgs @preflightArgs) -join [Environment]::NewLine
 $preflightExit = $LASTEXITCODE
 if ($preflightExit -ne 0) {
     if ($preflightExit -eq 3) { throw "Memory safety check blocked launch. Close other applications or explicitly use -AllowLowMemory." }
