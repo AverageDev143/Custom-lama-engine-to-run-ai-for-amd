@@ -75,6 +75,8 @@ llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
 - [Live runtime supervisor](scripts/runtime-guard.py) (1-second RAM monitoring; stops the server at configurable load/run thresholds)
 - [Context compaction gateway](scripts/context-gateway.py) (model-tokenizer-aware conversation summarization)
 - [Runtime safety + Antigravity setup](docs/runtime-safety-context-compaction-antigravity.md)
+- [One-command Antigravity CLI local runtime](docs/antigravity-cli-local-runtime.md)
+- Windows terminal launch: `scripts/antigravity-local.cmd` (starts the protected runtime and Antigravity CLI)
 
 #### Tools
 
