@@ -25,7 +25,19 @@ def request_json(url: str, payload: dict, timeout: int = 600) -> dict:
 
 
 def part_text(parts: list[dict]) -> str:
-    return "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict) and "text" in p)
+    rendered = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if "text" in part:
+            rendered.append(str(part["text"]))
+        elif "functionCall" in part:
+            rendered.append("[Function call] " + json.dumps(part["functionCall"], ensure_ascii=False))
+        elif "functionResponse" in part:
+            rendered.append("[Function result] " + json.dumps(part["functionResponse"], ensure_ascii=False))
+        elif "inlineData" in part:
+            rendered.append("[Inline media omitted by text-only local adapter]")
+    return "\\n".join(rendered)
 
 
 def to_openai(payload: dict) -> dict:
