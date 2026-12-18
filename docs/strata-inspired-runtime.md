@@ -171,9 +171,10 @@ This checkout already contains a substantial adaptive MoE expert-cache implement
   or cache settings.
 
 The launcher enables `--moe-cache-fit`, which lets llama.cpp choose expert CPU
-placement, cache size, load mode, thread counts, and batch sizes from available
-memory and CPU resources. This is the main adaptive performance path already
-present in the engine.
+placement, cache size, load mode, and thread counts from available memory and
+CPU resources. The launcher deliberately caps batch size at 256 and micro-batch
+at 128 for stability instead of leaving those two values to auto-tuning. This is
+the main adaptive performance path already present in the engine.
 
 This is not identical to Strata's standalone scheduler. Strata describes an
 expert-ticket wavefront, multi-request expert aggregation, admission contracts,
