@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$1" == "--help" || $# -lt 1 ]]; then echo 'Usage: scripts/amd-local-launch.sh model.gguf'; exit 0; fi
+if [[ $# -lt 1 ]]; then echo 'Usage: scripts/amd-local-launch.sh model.gguf'; exit 0; fi
+if [[ "$1" == "--help" || "$1" == "-h" ]]; then echo "Usage: $0 model.gguf"; exit 0; fi
 MODEL="$1"; shift
 [[ -f "$MODEL" ]] || { echo "Model not found: $MODEL" >&2; exit 2; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
