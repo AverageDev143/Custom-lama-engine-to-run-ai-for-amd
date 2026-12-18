@@ -21,9 +21,9 @@ if (-not $Model) {
         $pythonExe = $python.Source; $pythonArgs = @()
     }
     $scanner = Join-Path $PSScriptRoot "discover-local-models.py"
-    $json = & $pythonExe @pythonArgs $scanner --format gguf --json
+    $jsonText = (& $pythonExe @pythonArgs $scanner --format gguf --json) -join [Environment]::NewLine
     if ($LASTEXITCODE -ne 0) { throw "Local model discovery failed." }
-    $models = @($json | ConvertFrom-Json)
+    $models = @(ConvertFrom-Json -InputObject $jsonText)
     if ($models.Count -eq 0) { throw "No GGUF models found in LM Studio or Unsloth/Hugging Face caches. Use -Model or set LOCAL_AI_MODEL_PATHS." }
     Write-Host "Discovered GGUF models:" -ForegroundColor Cyan
     for ($i=0; $i -lt $models.Count; $i++) {
