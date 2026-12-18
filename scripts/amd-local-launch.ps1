@@ -5,6 +5,9 @@ param(
     [int]$Context = 4096,
     [int]$Parallel = 1,
     [int]$Port = 9931,
+    [int]$ContextPort = 9932,
+    [int]$LoadFreeMiB = 3072,
+    [int]$RunFreeMiB = 2048,
     [int]$FitTargetMiB = 1024,
     [switch]$AllowLowMemory,
     [switch]$NoMoeCacheFit,
@@ -113,10 +116,25 @@ if ($env:LLAMA_MOE_CACHE_CPU_SHARE) {
 }
 if ($ExtraArgs) { $argsList += $ExtraArgs }
 Write-Host ""
-Write-Host "Starting local API at http://127.0.0.1:$Port" -ForegroundColor Green
+Write-Host "Raw model API: http://127.0.0.1:$Port/v1" -ForegroundColor Green
+Write-Host "Protected + compacting API: http://127.0.0.1:$ContextPort/v1" -ForegroundColor Green
 if (-not $NoMetrics) { Write-Host "Metrics: http://127.0.0.1:$Port/metrics" }
 Write-Host "Slots:   http://127.0.0.1:$Port/slots"
 Write-Host ("Safety: context={0}, batch=256, ubatch=128, fit margin={1} MiB, parallel={2}" -f $Context,$FitTargetMiB,$Parallel)
-Write-Host "Use Ctrl+C to stop. Extra arguments are appended."
-& $ServerPath @argsList
+Write-Host "Live RAM guard: load stop at $LoadFreeMiB MiB free; runtime stop at $RunFreeMiB MiB free."
+Write-Host "Use Ctrl+C to stop. The supervisor also stops the gateway and server on a safety trip."
+$guard = Join-Path $PSScriptRoot "runtime-guard.py"
+$gateway = Join-Path $PSScriptRoot "context-gateway.py"
+$guardArgs = @(
+    $guard,
+    "--load-free-mib", "$LoadFreeMiB",
+    "--run-free-mib", "$RunFreeMiB",
+    "--health-url", "http://127.0.0.1:$Port/health",
+    "--gateway-script", $gateway,
+    "--gateway-port", "$ContextPort",
+    "--context-tokens", "$Context",
+    "--",
+    $ServerPath
+) + $argsList
+& $pythonCommand.Exe @pythonArgs @guardArgs
 exit $LASTEXITCODE
