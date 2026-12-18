@@ -67,6 +67,8 @@ llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
 
 #### AMD multi-platform launcher (experimental)
 
+- [Intel Mac test release v0.1.0 and Codex handoff](RELEASE-INTEL-MAC-TEST-v0.1.0.md)
+
 - [Adaptive runtime and model discovery guide](docs/strata-inspired-runtime.md)
 - Windows: `scripts/amd-local-launch.ps1`
 - macOS/Linux: `scripts/amd-local-launch.sh`
