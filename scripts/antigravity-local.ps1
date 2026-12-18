@@ -26,7 +26,7 @@ try {
         $config = [pscustomobject]@{}
     }
     $config | Add-Member -NotePropertyName modelProvider -NotePropertyValue "gemini" -Force
-    $config | ConvertTo-Json -Depth 30 | Set-Content -Encoding UTF8 $settings
+    [System.IO.File]::WriteAllText($settings, ($config | ConvertTo-Json -Depth 30), (New-Object System.Text.UTF8Encoding($false)))
 
     Write-Host "Starting AMD Local Engine with adaptive llama.cpp memory fitting..." -ForegroundColor Cyan
     $launcher = Join-Path $PSScriptRoot "amd-local-launch.ps1"
@@ -60,7 +60,7 @@ try {
     $env:GOOGLE_GEMINI_BASE_URL = "http://127.0.0.1:9933"
     Write-Host "Antigravity CLI -> local Gemini adapter -> context gateway -> llama.cpp" -ForegroundColor Green
     Write-Host "Starting agy. Ctrl+C exits Antigravity and shuts down the local runtime."
-    & $agy.Source
+    agy
 }
 finally {
     if ($gateway -and -not $gateway.HasExited) { Stop-Process -Id $gateway.Id -Force -ErrorAction SilentlyContinue }
