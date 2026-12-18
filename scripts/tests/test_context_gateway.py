@@ -48,7 +48,7 @@ class ContextCompactionTests(unittest.TestCase):
                 context_tokens=4096, reserve_tokens=768, keep_recent=8
             )
         self.assertFalse(changed)
-        self.assertEqual(tokens, 10)
+        self.assertEqual(tokens, 42)  # 10 tokenizer tokens + 32-token safety margin
         self.assertEqual(compacted, self.messages[:2])
         summarize.assert_not_called()
 
