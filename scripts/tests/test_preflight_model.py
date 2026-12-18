@@ -24,12 +24,12 @@ class PreflightTests(unittest.TestCase):
             return code, payload, stderr.getvalue()
 
     def test_context_is_reduced_when_memory_is_limited(self):
-        code, payload, _ = self.run_preflight(5 * preflight.GIB, 16 * preflight.GIB, 2 * preflight.GIB)
+        code, payload, _ = self.run_preflight(5 * preflight.GIB, 16 * preflight.GIB, 2)
         self.assertEqual(code, 0)
         self.assertEqual(payload["recommended_context"], 2048)
 
     def test_low_memory_is_blocked_by_default(self):
-        code, payload, stderr = self.run_preflight(preflight.GIB, 16 * preflight.GIB, preflight.GIB)
+        code, payload, stderr = self.run_preflight(preflight.GIB, 16 * preflight.GIB, 1)
         self.assertEqual(code, 3)
         self.assertIsNone(payload)
         self.assertIn("BLOCKED", stderr)
@@ -40,7 +40,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(payload["recommended_context"], 1024)
 
     def test_large_model_is_marked_high_risk(self):
-        code, payload, _ = self.run_preflight(preflight.GIB, 16 * preflight.GIB, 2 * preflight.GIB, ["--allow-low-memory"])
+        code, payload, _ = self.run_preflight(1, 16 * preflight.GIB, 2, ["--allow-low-memory"])
         self.assertEqual(code, 0)
         self.assertEqual(payload["risk"], "high")
 
