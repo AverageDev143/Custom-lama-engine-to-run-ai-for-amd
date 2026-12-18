@@ -23,7 +23,7 @@ Both launchers now run `scripts/preflight-model.py` before starting the server:
 
 - Reads available and total physical RAM using native Windows, macOS, or Linux
   interfaces; no third-party Python packages are required.
-- Stops by default if available physical RAM is below 1.5 GiB, leaving room for
+- Stops by default if available physical RAM is below 2.5 GiB, leaving room for
   the OS, drivers, browser, and server. An explicit override is possible but
   carries risk.
 - Reduces the starting context based on currently available RAM (maximum 4096
@@ -150,7 +150,7 @@ This checkout already contains a substantial adaptive MoE expert-cache implement
 `src/llama-moe-cache.cpp`; it is not something the launcher needs to recreate:
 
 - A combined recency/frequency (CRF) policy with decayed expert-use counts and
-  multiple LRU frequency classes. The current half-life is 128 generated tokens,
+  multiple LRU frequency classes. The current half-life is 128 tokens processed by that layer,
   and the use history survives cache evictions.
 - A per-device expert cache with host slot maps, selected-expert planning, hit/miss
   tracking, and protection against evicting experts selected by the current batch.
