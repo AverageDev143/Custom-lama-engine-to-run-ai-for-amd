@@ -98,9 +98,9 @@ def main() -> int:
 
     # Keep a hard floor for the OS, browser, drivers and the model server.
     # This is a guardrail, not a prediction of the model's complete working set.
-    if available and available < int(1.5 * GIB) and not (args.allow_low_memory or os.getenv("LOCAL_AI_ALLOW_LOW_MEMORY") == "1"):
+    if available and available < int(2.5 * GIB) and not (args.allow_low_memory or os.getenv("LOCAL_AI_ALLOW_LOW_MEMORY") == "1"):
         print(
-            f"BLOCKED: only {free_gib:.1f} GiB RAM is currently available. "
+            f"BLOCKED: only {free_gib:.1f} GiB RAM is currently available (2.5 GiB minimum). "
             "Close other applications or set LOCAL_AI_ALLOW_LOW_MEMORY=1 to override at your own risk.",
             file=sys.stderr,
         )
