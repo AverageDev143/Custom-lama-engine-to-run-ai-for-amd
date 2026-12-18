@@ -65,6 +65,14 @@ llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
 
 ## Documentation
 
+#### AMD multi-platform launcher (experimental)
+
+- [Adaptive runtime and model discovery guide](docs/strata-inspired-runtime.md)
+- Windows: `scripts/amd-local-launch.ps1`
+- macOS/Linux: `scripts/amd-local-launch.sh`
+- [Local model scanner](scripts/discover-local-models.py) (LM Studio and Hugging Face/Unsloth caches)
+- [Memory preflight / crash guard](scripts/preflight-model.py) (RAM checks, context reduction, conservative batch sizing)
+
 #### Tools
 
 - [cli](tools/cli/README.md)
