@@ -71,7 +71,10 @@ llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
 - Windows: `scripts/amd-local-launch.ps1`
 - macOS/Linux: `scripts/amd-local-launch.sh`
 - [Local model scanner](scripts/discover-local-models.py) (LM Studio and Hugging Face/Unsloth caches)
-- [Memory preflight / crash guard](scripts/preflight-model.py) (RAM checks, context reduction, conservative batch sizing)
+- [Memory preflight](scripts/preflight-model.py) (initial RAM check)
+- [Live runtime supervisor](scripts/runtime-guard.py) (1-second RAM monitoring; stops the server at configurable load/run thresholds)
+- [Context compaction gateway](scripts/context-gateway.py) (model-tokenizer-aware conversation summarization)
+- [Runtime safety + Antigravity setup](docs/runtime-safety-context-compaction-antigravity.md)
 
 #### Tools
 
