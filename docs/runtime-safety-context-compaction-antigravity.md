@@ -42,6 +42,14 @@ a user-space RAM monitor. Vendor VRAM telemetry is not consistently available
 for every Vulkan/AMD driver combination, so the guard does not pretend to have
 a reliable VRAM reading when the driver exposes none.
 
+## Safe preflight without loading a model (Windows)
+
+Before attempting inference, run the launcher in check-only mode:
+
+    .\\scripts\\amd-local-launch.ps1 -CheckOnly
+
+This performs model discovery/selection, the RAM preflight, checks for the llama-server executable, and asks llama.cpp to enumerate devices. It exits before starting the model server. It does not test actual model loading, VRAM allocation, generation speed, or GPU stability. If this check passes, it is still not a guarantee that a large model will load safely.
+
 ## Context compaction gateway
 
 The launcher exposes two loopback APIs:
