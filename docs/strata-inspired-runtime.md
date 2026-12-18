@@ -53,6 +53,40 @@ The POSIX launcher is available for the Intel MacBook and Linux:
 It prints the detected CPU, memory, graphics summary (where available), and
 llama.cpp device list before launching.
 
+
+
+## Automatic local model discovery
+
+Both launchers can scan known local model stores and let you select a GGUF
+without copying or moving it:
+
+- LM Studio: `~/.lmstudio/models/` (current layout), plus legacy/community
+  locations `~/.cache/lm-studio/models/` and `~/lm-studio/models/`.
+- Unsloth Studio / Hugging Face Hub: `~/.cache/huggingface/hub/`, or the
+  configured `HF_HOME` / `HF_HUB_CACHE` location.
+- Extra folders: set `LOCAL_AI_MODEL_PATHS` to a semicolon-separated list on
+  Windows or a colon-separated list on macOS/Linux.
+
+Windows:
+
+    .\scripts\amd-local-launch.ps1
+
+macOS:
+
+    ./scripts/amd-local-launch.sh
+
+To list all discovered files (including Transformers safetensors checkpoints):
+
+    python scripts/discover-local-models.py
+
+The launcher filters to GGUF because this project launches llama.cpp. The
+scanner also reports safetensors and Transformers weight files so they are
+visible, but those formats are not directly loadable by this GGUF launcher.
+Discovery is read-only: it never copies, renames, deletes, or modifies models.
+LM Studio's documented default model layout is `~/.lmstudio/models/publisher/model/`;
+Unsloth Studio normally uses the Hugging Face Hub cache. If you changed either
+application's model directory, add that directory with `LOCAL_AI_MODEL_PATHS`.
+
 ## Model notes
 
 - Qwen4-35B-A3B: A3B active parameters do not mean all weights fit in 8 GiB
