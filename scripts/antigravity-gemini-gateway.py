@@ -51,6 +51,19 @@ def to_openai(payload: dict) -> dict:
         "max_tokens": generation.get("maxOutputTokens", 512),
         "stream": False,
     }
+    declarations = []
+    for tool in payload.get("tools", []):
+        for declaration in tool.get("functionDeclarations", []):
+            declarations.append({
+                "type": "function",
+                "function": {
+                    "name": declaration.get("name", "tool"),
+                    "description": declaration.get("description", ""),
+                    "parameters": declaration.get("parameters", {"type": "object", "properties": {}}),
+                },
+            })
+    if declarations:
+        result["tools"] = declarations
     stop = generation.get("stopSequences")
     if stop:
         result["stop"] = stop
@@ -62,11 +75,22 @@ def to_gemini(response: dict) -> dict:
     message = choices[0].get("message", {}) if choices else {}
     content = message.get("content") or ""
     finish = choices[0].get("finish_reason") if choices else "stop"
-    reason = "MAX_TOKENS" if finish == "length" else "STOP"
+    tool_calls = message.get("tool_calls") or []
+    parts = []
+    if content:
+        parts.append({"text": content})
+    for call in tool_calls:
+        function = call.get("function", {})
+        try:
+            arguments = json.loads(function.get("arguments") or "{}")
+        except ValueError:
+            arguments = {"raw_arguments": function.get("arguments", "")}
+        parts.append({"functionCall": {"name": function.get("name", "tool"), "args": arguments}})
+    reason = "MAX_TOKENS" if finish == "length" else ("TOOL_CALL" if tool_calls else "STOP")
     usage = response.get("usage", {})
     return {
         "candidates": [{
-            "content": {"role": "model", "parts": [{"text": content}]},
+            "content": {"role": "model", "parts": parts or [{"text": ""}]},
             "finishReason": reason,
             "index": 0,
         }],
