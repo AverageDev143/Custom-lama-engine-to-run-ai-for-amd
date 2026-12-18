@@ -1,6 +1,14 @@
+import importlib.util
 import unittest
+from pathlib import Path
 
-from scripts.antigravity_gemini_gateway import to_openai, to_gemini, part_text
+MODULE_PATH = Path(__file__).resolve().parents[1] / "antigravity-gemini-gateway.py"
+SPEC = importlib.util.spec_from_file_location("antigravity_gemini_gateway", MODULE_PATH)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+to_openai = MODULE.to_openai
+to_gemini = MODULE.to_gemini
+part_text = MODULE.part_text
 
 
 class GeminiAdapterTests(unittest.TestCase):
