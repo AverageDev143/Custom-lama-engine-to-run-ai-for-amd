@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-if [[ "$1" == "--help" || "$1" == "-h" ]]; then
+if [[ $# -gt 0 && ( "$1" == "--help" || "$1" == "-h" ) ]]; then
   echo "Usage: scripts/amd-local-launch.sh [model.gguf] [-- extra-llama-server-args]"
   echo "Omit model.gguf to discover models in LM Studio and Unsloth/Hugging Face caches."
   exit 0
