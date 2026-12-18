@@ -166,7 +166,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                         upstream=self.server.upstream,
                         headers=auth,
                         context_tokens=self.server.context_tokens,
-                        reserve_tokens=self.server.reserve_tokens,
+                        reserve_tokens=max(self.server.reserve_tokens, int(payload.get("max_tokens") or payload.get("max_completion_tokens") or 0)),
                         keep_recent=self.server.keep_recent,
                     )
                     payload["messages"] = new_messages
