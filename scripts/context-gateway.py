@@ -58,10 +58,15 @@ def compact_messages(
     context_tokens: int,
     reserve_tokens: int,
     keep_recent: int,
+    extra_prompt_data: dict | None = None,
 ) -> tuple[list[dict], int, bool]:
     working = list(messages)
+    extra_text = json.dumps(extra_prompt_data or {}, ensure_ascii=False, separators=(",", ":"))
+    extra_tokens = count_tokens(upstream, extra_text, headers) if extra_prompt_data else 0
     prompt = apply_template(upstream, working, headers)
-    tokens = count_tokens(upstream, prompt, headers)
+    # /apply-template formats messages; tool schemas and response-format JSON are
+    # tokenized separately because the endpoint accepts messages only.
+    tokens = count_tokens(upstream, prompt, headers) + extra_tokens + 32
     ceiling = max(512, context_tokens - reserve_tokens)
     if tokens <= ceiling:
         return working, tokens, False
@@ -119,7 +124,7 @@ def compact_messages(
         }
     ] + recent
     final_prompt = apply_template(upstream, compacted, headers)
-    final_tokens = count_tokens(upstream, final_prompt, headers)
+    final_tokens = count_tokens(upstream, final_prompt, headers) + extra_tokens + 32
     if final_tokens > ceiling:
         raise ValueError(
             f"Compaction reduced history to {final_tokens} tokens, still above the safe "
@@ -168,6 +173,11 @@ class ProxyHandler(BaseHTTPRequestHandler):
                         context_tokens=self.server.context_tokens,
                         reserve_tokens=max(self.server.reserve_tokens, int(payload.get("max_tokens") or payload.get("max_completion_tokens") or 0)),
                         keep_recent=self.server.keep_recent,
+                        extra_prompt_data={
+                            key: payload[key] for key in
+                            ("tools", "functions", "tool_choice", "response_format")
+                            if key in payload
+                        },
                     )
                     payload["messages"] = new_messages
                     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
