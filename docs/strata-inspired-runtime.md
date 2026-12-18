@@ -43,6 +43,16 @@ Build a CPU-capable binary first. Metal availability for the Radeon R9 M370X
 depends on the OCLP/macOS driver stack and exact build. The launcher does not
 force Metal or assume the AMD dGPU is supported. Check llama-server --list-devices.
 
+## macOS launcher
+
+The POSIX launcher is available for the Intel MacBook and Linux:
+
+    chmod +x scripts/amd-local-launch.sh
+    ./scripts/amd-local-launch.sh "/Users/you/Models/model.gguf"
+
+It prints the detected CPU, memory, graphics summary (where available), and
+llama.cpp device list before launching.
+
 ## Model notes
 
 - Qwen4-35B-A3B: A3B active parameters do not mean all weights fit in 8 GiB
