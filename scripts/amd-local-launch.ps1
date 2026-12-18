@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true, Position=0)][string]$Model,
+    [Parameter(Position=0)][string]$Model,
     [string]$ServerPath,
     [int]$Context = 8192,
     [int]$Parallel = 1,
@@ -12,6 +12,29 @@ param(
     [Parameter(ValueFromRemainingArguments=$true)][string[]]$ExtraArgs
 )
 $ErrorActionPreference = "Stop"
+if (-not $Model) {
+    $python = Get-Command "py" -ErrorAction SilentlyContinue
+    if ($python) { $pythonExe = $python.Source; $pythonArgs = @("-3") }
+    else {
+        $python = Get-Command "python" -ErrorAction SilentlyContinue
+        if (-not $python) { throw "Python 3 is required for automatic model discovery. Pass a GGUF path manually or install Python 3." }
+        $pythonExe = $python.Source; $pythonArgs = @()
+    }
+    $scanner = Join-Path $PSScriptRoot "discover-local-models.py"
+    $json = & $pythonExe @pythonArgs $scanner --format gguf --json
+    if ($LASTEXITCODE -ne 0) { throw "Local model discovery failed." }
+    $models = @($json | ConvertFrom-Json)
+    if ($models.Count -eq 0) { throw "No GGUF models found in LM Studio or Unsloth/Hugging Face caches. Use -Model or set LOCAL_AI_MODEL_PATHS." }
+    Write-Host "Discovered GGUF models:" -ForegroundColor Cyan
+    for ($i=0; $i -lt $models.Count; $i++) {
+        Write-Host ("[{0}] {1} | {2} GiB | {3}" -f ($i+1),$models[$i].name,$models[$i].size_gib,$models[$i].source)
+        Write-Host ("    {0}" -f $models[$i].display_path)
+    }
+    $choice = Read-Host "Select model number"
+    $index = 0
+    if (-not [int]::TryParse($choice,[ref]$index) -or $index -lt 1 -or $index -gt $models.Count) { throw "Invalid model selection." }
+    $Model = $models[$index-1].path
+}
 if (-not $ServerPath) {
     $candidates = @(
         (Join-Path $PSScriptRoot "..\build\bin\llama-server.exe"),
