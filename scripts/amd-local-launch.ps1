@@ -50,6 +50,11 @@ if ($preflightExit -ne 0) {
     throw "Model memory preflight failed (exit $preflightExit)."
 }
 $preflightResult = ConvertFrom-Json -InputObject $preflightJson
+if ($preflightResult.risk -eq "high") {
+    Write-Warning "The model file is much larger than currently available RAM. Heavy paging may freeze Windows."
+    $confirm = Read-Host "Continue anyway? Type YES to continue"
+    if ($confirm -cne "YES") { throw "Launch cancelled by memory safety guard." }
+}
 if ($Context -gt $preflightResult.recommended_context) {
     Write-Warning "Reducing context from $Context to $($preflightResult.recommended_context) to protect available RAM."
     $Context = [int]$preflightResult.recommended_context
