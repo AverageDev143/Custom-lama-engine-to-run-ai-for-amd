@@ -1,0 +1,42 @@
+name: Launcher safety checks
+
+on:
+  push:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/launcher-safety.yml"
+  pull_request:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/launcher-safety.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  safety:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile Python scripts
+        run: python -m py_compile scripts/preflight-model.py scripts/discover-local-models.py scripts/tests/test_preflight_model.py
+      - name: Test memory guard
+        run: python -m unittest discover -s scripts/tests -v
+      - name: Check Bash syntax
+        if: runner.os != 'Windows'
+        run: bash -n scripts/amd-local-launch.sh
+      - name: Check PowerShell syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("scripts/amd-local-launch.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | Format-List; exit 1 }
