@@ -1,8 +1,53 @@
 # Strata-inspired memory and runtime features
 
-This branch adds a Windows launcher and documents capabilities already present in
-this llama.cpp snapshot. It does not copy Strata's independent runtime or claim
-that this fork has Strata's custom model packs.
+This branch adds protected Windows and POSIX launchers plus a memory preflight.
+The engine remains llama.cpp; this is not a claim that Strata's separate runtime
+or its expert-wavefront scheduler has been ported.
+
+
+## Model architecture support in this source snapshot
+
+The checked-out source contains registered model implementations for both target
+families: Qwen4-Exp (`src/models/qwen4exp.cpp`) and Inkling2
+(`src/models/inkling2.cpp`, plus the loop variant). The architecture registry and
+model factory map these GGUF architecture IDs to their implementations. This is
+stronger than merely having model names in a scanner, but it is not a guarantee
+that every community conversion or quantization loads correctly: tensor names,
+metadata, tokenizer files, and any required auxiliary tensors must match the
+format this revision expects. Use a validated GGUF build and keep the original
+model files unchanged.
+
+## Crash-resistance and memory guardrails
+
+Both launchers now run `scripts/preflight-model.py` before starting the server:
+
+- Reads available and total physical RAM using native Windows, macOS, or Linux
+  interfaces; no third-party Python packages are required.
+- Stops by default if available physical RAM is below 1.5 GiB, leaving room for
+  the OS, drivers, browser, and server. An explicit override is possible but
+  carries risk.
+- Reduces the starting context based on currently available RAM (maximum 4096
+  by default); low-memory systems start at 1024 or 2048 when appropriate.
+- If the GGUF file is much larger than currently available RAM, requires an
+  explicit typed confirmation because paging can make the system unresponsive.
+- Starts with one parallel slot, batch size 256, micro-batch size 128, automatic
+  VRAM fitting, and a 1 GiB fit margin by default.
+- Keeps the server bound to `127.0.0.1`.
+
+Windows override (not recommended):
+
+    .\\scripts\\amd-local-launch.ps1 -AllowLowMemory
+
+macOS/Linux override (not recommended):
+
+    LOCAL_AI_ALLOW_LOW_MEMORY=1 ./scripts/amd-local-launch.sh
+
+The preflight is intentionally conservative but cannot know the exact VRAM
+available to every driver or predict the full working set of every GGUF. The
+server's `--fit` handles device-memory fitting; it does not make host RAM
+unlimited. The check reduces risk, not guarantee zero crashes. Do not disable
+the OS page file/swap, do not force memory locking, and close memory-heavy apps
+before loading a large MoE checkpoint.
 
 ## What the launcher configures
 
@@ -58,7 +103,7 @@ llama.cpp device list before launching.
 ## Automatic local model discovery
 
 Both launchers can scan known local model stores and let you select a GGUF
-without copying or moving it:
+without copying or moving it. The selected model is preflighted before launch:
 
 - LM Studio: `~/.lmstudio/models/` (current layout), plus legacy/community
   locations `~/.cache/lm-studio/models/` and `~/lm-studio/models/`.
