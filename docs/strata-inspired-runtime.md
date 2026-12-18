@@ -221,6 +221,7 @@ the additional Strata scheduler design.
 4. Watch /metrics, /slots, OS memory pressure, and GPU utilization.
 5. Repeat each run at least three times after warm-up.
 
-These are conservative launch helpers, not a substitute for hardware testing.
-They do not yet implement Strata-style frequency-based expert LRU caching or a
-custom on-disk expert store.
+These launch settings and the existing adaptive MoE cache still require
+hardware-specific validation. The cache uses the original mmap-backed GGUF
+files and optional direct I/O; it does not create a separate expert-pack or
+peer-execution storage tier.
