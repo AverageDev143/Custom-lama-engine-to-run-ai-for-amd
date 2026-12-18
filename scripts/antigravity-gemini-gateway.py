@@ -10,11 +10,10 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 
 def request_json(url: str, payload: dict, timeout: int = 600) -> dict:
@@ -37,7 +36,7 @@ def part_text(parts: list[dict]) -> str:
             rendered.append("[Function result] " + json.dumps(part["functionResponse"], ensure_ascii=False))
         elif "inlineData" in part:
             rendered.append("[Inline media omitted by text-only local adapter]")
-    return "\\n".join(rendered)
+    return "\n".join(rendered)
 
 
 def to_openai(payload: dict) -> dict:
