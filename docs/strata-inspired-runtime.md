@@ -143,6 +143,45 @@ application's model directory, add that directory with `LOCAL_AI_MODEL_PATHS`.
 - Start with one parallel slot. More slots increase KV-cache demand.
 
 
+
+## MoE cache already implemented by this llama.cpp revision
+
+This checkout already contains a substantial adaptive MoE expert-cache implementation in
+`src/llama-moe-cache.cpp`; it is not something the launcher needs to recreate:
+
+- A combined recency/frequency (CRF) policy with decayed expert-use counts and
+  multiple LRU frequency classes. The current half-life is 128 generated tokens,
+  and the use history survives cache evictions.
+- A per-device expert cache with host slot maps, selected-expert planning, hit/miss
+  tracking, and protection against evicting experts selected by the current batch.
+- Optional CPU execution of a share of cache misses while the device computes the
+  cached experts, when CPU threads are available. `LLAMA_MOE_CACHE_CPU_SHARE`
+  controls this share; tune it carefully because CPU contention can reduce speed.
+- A pipelined direct-I/O reader for mmap-backed expert weights when mapped expert
+  data is larger than the remaining page-cache budget. It uses worker threads,
+  pinned staging slots, and asynchronous uploads; this reads the original model
+  file and is not a separate custom expert database.
+- Host-page pinning is bounded: the implementation limits pinned pages to at most
+  half of physical RAM minus a 4 GiB reserve, subject to current free memory.
+  Direct I/O is selected automatically when the unpinned mapped expert set is
+  larger than roughly 1.2 times available memory; `LLAMA_MOE_CACHE_DIRECT_IO`
+  can override the choice.
+- Runtime logs report expert-cache hits, misses, CPU misses, hit rate, uploaded
+  bytes, and direct-I/O bytes. Use those measurements before changing CPU share
+  or cache settings.
+
+The launcher enables `--moe-cache-fit`, which lets llama.cpp choose expert CPU
+placement, cache size, load mode, thread counts, and batch sizes from available
+memory and CPU resources. This is the main adaptive performance path already
+present in the engine.
+
+This is not identical to Strata's standalone scheduler. Strata describes an
+expert-ticket wavefront, multi-request expert aggregation, admission contracts,
+and peer execution; its architecture page explicitly distinguishes target
+design from implemented behavior. Those are separate engine-level projects and
+should not be claimed as implemented here. The AMD Strata HIP guide also lists
+specific supported GPU architectures; it does not list gfx900 / Vega 10.
+
 ## Performance expectations and hardware compatibility
 
 Do not interpret isolated Strata screenshots as a 70 tok/s promise for a 4 GB
@@ -166,11 +205,12 @@ the model's working-set requirement, paging from SSD can make generation
 extremely slow or fail. The launcher therefore does not promise 70 tok/s or
 claim that a model fits solely because its active parameter count is 3B.
 
-A real Strata-class port requires more than command-line flags: model-specific
-tensor parsing/placement, a measured expert-frequency profile, a bounded
-expert cache with prefetch/eviction, overlap of CPU and GPU expert work,
-architecture-specific low-bit kernels, and compatible speculative/MTP drafting.
-These are not implemented by the launch helpers in this branch yet.
+A closer Strata-class port would still require the separate wavefront scheduler,
+request-level expert-ticket aggregation, admission contracts, and validated
+model-specific speculative/MTP execution. The current llama.cpp cache already
+provides adaptive expert recency/frequency eviction, CPU/GPU miss sharing, and
+pipelined direct-I/O uploads; do not confuse those implemented mechanisms with
+the additional Strata scheduler design.
 
 ## Benchmarking fairly
 
