@@ -21,9 +21,10 @@ function Get-PythonCommand {
     throw "Python 3 is required for model discovery and memory preflight."
 }
 $pythonCommand = Get-PythonCommand
+$pythonArgs = $pythonCommand.Args
 if (-not $Model) {
     $scanner = Join-Path $PSScriptRoot "discover-local-models.py"
-    $jsonText = (& $pythonCommand.Exe @($pythonCommand.Args) $scanner --format gguf --json) -join [Environment]::NewLine
+    $jsonText = (& $pythonCommand.Exe @pythonArgs $scanner --format gguf --json) -join [Environment]::NewLine
     if ($LASTEXITCODE -ne 0) { throw "Local model discovery failed." }
     $models = @(ConvertFrom-Json -InputObject $jsonText)
     if ($models.Count -eq 0) { throw "No GGUF models found. Use -Model or set LOCAL_AI_MODEL_PATHS." }
