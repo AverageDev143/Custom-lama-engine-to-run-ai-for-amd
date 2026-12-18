@@ -5,6 +5,8 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $settingsDir = Join-Path $HOME ".gemini\antigravity-cli"
 $settings = Join-Path $settingsDir "settings.json"
 $backup = $null
+$oldGeminiKey = $env:GEMINI_API_KEY
+$oldGeminiBase = $env:GOOGLE_GEMINI_BASE_URL
 $server = $null
 $gateway = $null
 $agy = Get-Command "agy" -ErrorAction SilentlyContinue
@@ -73,6 +75,6 @@ finally {
     } elseif (Test-Path $settings) {
         Remove-Item $settings -Force
     }
-    Remove-Item Env:\GEMINI_API_KEY -ErrorAction SilentlyContinue
-    Remove-Item Env:\GOOGLE_GEMINI_BASE_URL -ErrorAction SilentlyContinue
+    if ($null -eq $oldGeminiKey) { Remove-Item Env:\GEMINI_API_KEY -ErrorAction SilentlyContinue } else { $env:GEMINI_API_KEY = $oldGeminiKey }
+    if ($null -eq $oldGeminiBase) { Remove-Item Env:\GOOGLE_GEMINI_BASE_URL -ErrorAction SilentlyContinue } else { $env:GOOGLE_GEMINI_BASE_URL = $oldGeminiBase }
 }
