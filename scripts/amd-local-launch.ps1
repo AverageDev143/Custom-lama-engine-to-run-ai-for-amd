@@ -10,6 +10,7 @@ param(
     [int]$RunFreeMiB = 2048,
     [int]$FitTargetMiB = 1024,
     [switch]$AllowLowMemory,
+    [switch]$CheckOnly,
     [switch]$NoMoeCacheFit,
     [switch]$NoLazyLoading,
     [switch]$NoMetrics,
@@ -93,6 +94,11 @@ Write-Host ""
 Write-Host "llama.cpp devices:"
 & $ServerPath --list-devices
 if ($LASTEXITCODE -ne 0) { throw "Device enumeration failed with exit code $LASTEXITCODE." }
+if ($CheckOnly) {
+    Write-Host "CHECK ONLY PASSED: model file, RAM preflight, llama-server executable, and device enumeration completed." -ForegroundColor Green
+    Write-Host "No model was loaded and no inference server was started."
+    exit 0
+}
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
     "--ctx-size","$Context",
