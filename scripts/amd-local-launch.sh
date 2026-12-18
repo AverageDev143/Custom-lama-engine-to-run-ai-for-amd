@@ -33,6 +33,12 @@ else
     exit 3
   fi
 fi
+RISK="$("$PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["risk"])' "$PREFLIGHT_JSON")"
+if [[ "$RISK" == "high" ]]; then
+  echo "WARNING: model file is much larger than currently available RAM; heavy paging may freeze the system."
+  read -r -p "Continue anyway? Type YES to continue: " CONFIRM
+  [[ "$CONFIRM" == "YES" ]] || { echo "Launch cancelled by memory safety guard." >&2; exit 4; }
+fi
 SAFE_CONTEXT="$("$PYTHON" -c 'import json,sys; print(json.loads(sys.argv[1])["recommended_context"])' "$PREFLIGHT_JSON")"
 if (( SAFE_CONTEXT < CONTEXT )); then
   echo "Reducing context from $CONTEXT to $SAFE_CONTEXT to protect available RAM."
