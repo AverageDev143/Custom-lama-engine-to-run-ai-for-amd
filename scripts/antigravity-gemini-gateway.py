@@ -108,9 +108,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             model, action = match.groups()
             if action == "countTokens":
-                # Approximate count via the local tokenizer-backed OpenAI gateway's model request.
+                # Use llama.cpp's own tokenizer via the context gateway.
                 text = "\n".join(part_text(c.get("parts", [])) for c in payload.get("contents", []))
-                self.send_json(200, {"totalTokens": max(1, len(text.encode("utf-8")) // 4)})
+                token_result = request_json(self.server.tokenize_url, {"content": text, "add_special": False})
+                self.send_json(200, {"totalTokens": len(token_result.get("tokens", []))})
                 return
             request = to_openai(payload)
             request["model"] = model
@@ -140,10 +141,12 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=9933)
     parser.add_argument("--openai-url", default="http://127.0.0.1:9932/v1/chat/completions")
+    parser.add_argument("--tokenize-url", default="http://127.0.0.1:9932/tokenize")
     args = parser.parse_args()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     server.openai_url = args.openai_url
+    server.tokenize_url = args.tokenize_url
     print(f"[antigravity-gateway] Gemini-compatible endpoint: http://{args.host}:{args.port}", flush=True)
     server.serve_forever()
 
