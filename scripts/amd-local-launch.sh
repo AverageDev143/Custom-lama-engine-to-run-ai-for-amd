@@ -24,6 +24,9 @@ fi
 CONTEXT="$(printenv LLAMA_CONTEXT || echo 4096)"
 PARALLEL="$(printenv LLAMA_PARALLEL || echo 1)"
 PORT="$(printenv LLAMA_PORT || echo 9931)"
+GATEWAY_PORT="$(printenv LOCAL_AI_GATEWAY_PORT || echo 9932)"
+LOAD_FREE_MIB="$(printenv LOCAL_AI_MIN_FREE_RAM_LOAD_MIB || echo 3072)"
+RUN_FREE_MIB="$(printenv LOCAL_AI_MIN_FREE_RAM_RUN_MIB || echo 2048)"
 FIT_TARGET="$(printenv LLAMA_FIT_TARGET || echo 1024)"
 if [[ "$ALLOW_LOW_MEMORY" == "1" ]]; then
   PREFLIGHT_JSON="$("$PYTHON" "$ROOT/scripts/preflight-model.py" "$MODEL" --requested-context "$CONTEXT" --json --allow-low-memory)"
@@ -57,13 +60,20 @@ if command -v sysctl >/dev/null 2>&1; then sysctl -n machdep.cpu.brand_string 2>
 if command -v system_profiler >/dev/null 2>&1; then system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Chipset Model|VRAM|Metal' || true; fi
 echo "llama.cpp devices:"
 "$SERVER" --list-devices
-echo "API: http://127.0.0.1:$PORT"
+echo "Raw model API: http://127.0.0.1:$PORT/v1"
+echo "Protected + compacting API: http://127.0.0.1:$GATEWAY_PORT/v1"
 echo "Metrics: http://127.0.0.1:$PORT/metrics"
 echo "Slots: http://127.0.0.1:$PORT/slots"
 echo "Safety: context=$CONTEXT, batch=256, ubatch=128, fit margin=$FIT_TARGET MiB, parallel=$PARALLEL"
 
-if [[ -n "$MOE_CPU_SHARE" ]]; then
-  exec "$SERVER" --model "$MODEL" --ctx-size "$CONTEXT" --parallel "$PARALLEL" --batch-size 256 --ubatch-size 128 --fit on --fit-ctx 1024 --fit-target "$FIT_TARGET" --host 127.0.0.1 --port "$PORT" --metrics --slots --moe-cache-fit --lazy-mode auto --moe-cache-cpu-share "$MOE_CPU_SHARE" "$@"
-else
-  exec "$SERVER" --model "$MODEL" --ctx-size "$CONTEXT" --parallel "$PARALLEL" --batch-size 256 --ubatch-size 128 --fit on --fit-ctx 1024 --fit-target "$FIT_TARGET" --host 127.0.0.1 --port "$PORT" --metrics --slots --moe-cache-fit --lazy-mode auto "$@"
-fi
+SERVER_ARGS=(--model "$MODEL" --ctx-size "$CONTEXT" --parallel "$PARALLEL" --batch-size 256 --ubatch-size 128 --fit on --fit-ctx 1024 --fit-target "$FIT_TARGET" --host 127.0.0.1 --port "$PORT" --metrics --slots --moe-cache-fit --lazy-mode auto)
+if [[ -n "$MOE_CPU_SHARE" ]]; then SERVER_ARGS+=(--moe-cache-cpu-share "$MOE_CPU_SHARE"); fi
+SERVER_ARGS+=("$@")
+exec "$PYTHON" "$ROOT/scripts/runtime-guard.py" \
+  --load-free-mib "$LOAD_FREE_MIB" \
+  --run-free-mib "$RUN_FREE_MIB" \
+  --health-url "http://127.0.0.1:$PORT/health" \
+  --gateway-script "$ROOT/scripts/context-gateway.py" \
+  --gateway-port "$GATEWAY_PORT" \
+  --context-tokens "$CONTEXT" \
+  -- "$SERVER" "${SERVER_ARGS[@]}"
