@@ -19,11 +19,11 @@ model files unchanged.
 
 ## Crash-resistance and memory guardrails
 
-Both launchers now run `scripts/preflight-model.py` before starting the server:
+Both launchers first run `scripts/preflight-model.py`, then keep `scripts/runtime-guard.py` supervising the live server:
 
 - Reads available and total physical RAM using native Windows, macOS, or Linux
   interfaces; no third-party Python packages are required.
-- Stops by default if available physical RAM is below 1.5 GiB, leaving room for
+- Stops by default if available physical RAM is below 2.5 GiB, leaving room for
   the OS, drivers, browser, and server. An explicit override is possible but
   carries risk.
 - Reduces the starting context based on currently available RAM (maximum 4096
@@ -45,7 +45,7 @@ macOS/Linux override (not recommended):
 The preflight is intentionally conservative but cannot know the exact VRAM
 available to every driver or predict the full working set of every GGUF. The
 server's `--fit` handles device-memory fitting; it does not make host RAM
-unlimited. The check reduces risk, not guarantee zero crashes. Do not disable
+unlimited. The preflight is only the first filter. The runtime supervisor then polls actual OS-reported available RAM every second and stops the model at 3 GiB free while loading or 2 GiB free after /health reports ready. Thresholds are configurable. This reduces risk, not guarantee zero crashes. Do not disable
 the OS page file/swap, do not force memory locking, and close memory-heavy apps
 before loading a large MoE checkpoint.
 
@@ -59,6 +59,8 @@ before loading a large MoE checkpoint.
   requires memory mapping.
 - Live monitoring: --metrics exposes Prometheus-compatible counters at
   /metrics; --slots exposes active slot state at /slots.
+- Live memory guard: supervises loading and inference and stops the model before the configured free-RAM floor is crossed.
+- Context compaction: the separate gateway at port 9932 counts the fully rendered chat prompt with the model tokenizer, summarizes older turns, and preserves recent turns.
 - Local API safety: binds to 127.0.0.1 by default, not the LAN.
 
 ## Windows (Legion Go + Radeon Pro WX 8200 eGPU)
@@ -221,6 +223,4 @@ the additional Strata scheduler design.
 4. Watch /metrics, /slots, OS memory pressure, and GPU utilization.
 5. Repeat each run at least three times after warm-up.
 
-These are conservative launch helpers, not a substitute for hardware testing.
-They do not yet implement Strata-style frequency-based expert LRU caching or a
-custom on-disk expert store.
+These safeguards and context compaction still require real model testing on the target hardware. The RAM guard cannot prevent every GPU driver failure or hardware-level reset.
