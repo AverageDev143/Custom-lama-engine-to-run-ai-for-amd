@@ -71,6 +71,7 @@ llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
 - Windows: `scripts/amd-local-launch.ps1`
 - macOS/Linux: `scripts/amd-local-launch.sh`
 - [Local model scanner](scripts/discover-local-models.py) (LM Studio and Hugging Face/Unsloth caches)
+- [Memory preflight / crash guard](scripts/preflight-model.py) (RAM checks, context reduction, conservative batch sizing)
 
 #### Tools
 
