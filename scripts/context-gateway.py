@@ -83,7 +83,7 @@ def compact_messages(
     transcript = render_transcript(older)
     # Summarize in bounded chunks so a single oversized history does not itself
     # exceed the model's context window.
-    chunk_chars = max(2500, min(9000, context_tokens * 2))
+    chunk_chars = max(512, min(6000, context_tokens))
     chunks = [transcript[i:i + chunk_chars] for i in range(0, len(transcript), chunk_chars)]
     summaries = []
     for chunk in chunks:
