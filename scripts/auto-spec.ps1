@@ -43,6 +43,7 @@ $candidates=@(
  [pscustomobject]@{Name="ngram-mod";Type="ngram-mod";Draft="";N=32;Bytes=16MB},
  [pscustomobject]@{Name="ngram-simple";Type="ngram-simple";Draft="";N=32;Bytes=16MB}
 )
+if(-not $CandidateFile){$defaultManifest=Join-Path $PSScriptRoot "speculative-candidates.json";if(Test-Path $defaultManifest -PathType Leaf){$CandidateFile=$defaultManifest}}
 if($CandidateFile){
  if(!(Test-Path $CandidateFile -PathType Leaf)){throw "Candidate manifest not found: $CandidateFile"}
  $cfg=Get-Content -Raw $CandidateFile|ConvertFrom-Json
