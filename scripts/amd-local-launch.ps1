@@ -95,14 +95,15 @@ if ($deviceExit -ne 0) { throw "Device enumeration failed with exit code $device
 if ($GpuLayers -eq "auto") {
     if ($deviceOutput -match '(?im)^\\s*Vulkan[0-9]*:') {
         $GpuLayers = "99"
-        Write-Host "Vulkan device detected; requesting GPU layer offload with memory fitting enabled." -ForegroundColor Green
+        Write-Host "Vulkan backend detected; requesting GPU offload with memory fitting enabled." -ForegroundColor Green
     } else {
         $GpuLayers = "0"
-        Write-Warning "No Vulkan device reported by this server. Keeping CPU inference."
+        Write-Warning "No Vulkan device reported by this llama-server build. Keeping CPU inference."
     }
 }
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
+    "--n-gpu-layers",$GpuLayers,
     "--ctx-size","$Context",
     "--parallel","$Parallel",
     "--batch-size","256",
@@ -114,7 +115,6 @@ $argsList = @(
     "--port","$Port",
     "--slots"
 )
-$argsList += @("--n-gpu-layers", $GpuLayers)
 if (-not $NoMetrics) { $argsList += "--metrics" }
 if (-not $NoMoeCacheFit) { $argsList += "--moe-cache-fit" }
 if (-not $NoLazyLoading) { $argsList += @("--lazy-mode","auto") }
@@ -132,7 +132,7 @@ Write-Host ("Safety: context={0}, batch=256, ubatch=128, fit margin={1} MiB, par
 Write-Host "Use Ctrl+C to stop. Extra arguments are appended."
 & $ServerPath @argsList
 exit $LASTEXITCODE
-)][string]$GpuLayers = "0",
+)][string]$GpuLayers = "auto",
     [switch]$AllowLowMemory,
     [switch]$NoMoeCacheFit,
     [switch]$NoLazyLoading,
