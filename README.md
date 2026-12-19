@@ -68,6 +68,7 @@ llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
 #### AMD multi-platform launcher (experimental)
 
 - [Adaptive runtime and model discovery guide](docs/strata-inspired-runtime.md)
+- [Windows Vulkan eGPU performance guide](docs/windows-egpu-performance.md)
 - [Intel Mac performance and Metal GPU offload guide](docs/intel-mac-performance.md)
 - [Windows Vulkan performance and benchmarking guide](docs/windows-performance.md)
 - [Windows Vulkan build helper](scripts/windows/build-vulkan.ps1)
