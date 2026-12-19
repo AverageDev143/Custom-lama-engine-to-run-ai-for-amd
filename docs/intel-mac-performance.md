@@ -30,8 +30,10 @@ LLAMA_GPU_LAYERS=auto \
 ./scripts/amd-local-launch.sh "/absolute/path/to/model.gguf"
 ```
 
-The launcher requests up to 99 GPU layers only when `--list-devices` reports
-a Metal, Vulkan, ROCm, CUDA, SYCL, or OpenCL device. Existing `--fit on` and
+GPU offload is opt-in: set `LLAMA_GPU_LAYERS=auto`. The launcher then
+requests up to 99 GPU layers only when `--list-devices` reports a Metal,
+Vulkan, ROCm, CUDA, SYCL, or OpenCL device. Without this variable, the existing
+CPU-only launch behavior is preserved. Existing `--fit on` and
 the configured fit margin remain active, so llama.cpp can reduce offload to
 fit the detected device memory. This is a request, not proof that all layers
 were offloaded; check the server startup log for the actual offloaded-layer
@@ -46,8 +48,8 @@ LLAMA_GPU_LAYERS=0 \
 ```
 
 To request a specific layer count, set `LLAMA_GPU_LAYERS` to a non-negative
-integer. The default is `auto`. The old launcher behavior can be reproduced
-with `LLAMA_GPU_LAYERS=0`.
+integer. The default is `0` to preserve the existing CPU-only behavior. Use `auto` to
+opt in to device-detected offload.
 
 ## 3. Compare fairly
 
