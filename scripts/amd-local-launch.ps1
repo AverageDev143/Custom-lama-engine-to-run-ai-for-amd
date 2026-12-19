@@ -7,7 +7,7 @@ param(
     [int]$Port = 9931,
     [int]$FitTargetMiB = 1024,
     [ValidatePattern('^(auto|[0-9]+)$')][string]$GpuLayers = "auto",
-    [ValidateSet("none","draft-mtp","draft-simple","draft-eagle3","draft-dflash","draft-dflash2","draft-dspark","draft-lilicorr","ngram-cache","ngram-simple","ngram-map-k","ngram-map-k4v","ngram-mod")][string]$SpecType = "none",
+    [ValidateSet("none","auto","draft-mtp","draft-simple","draft-eagle3","draft-dflash","draft-dflash2","draft-dspark","draft-lilicorr","ngram-cache","ngram-simple","ngram-map-k","ngram-map-k4v","ngram-mod")][string]$SpecType = "none",
     [ValidateRange(1,64)][int]$SpecDraftNMax = 3,
     [string]$SpecDraftModel,
     [switch]$AllowLowMemory,
@@ -126,6 +126,12 @@ if ($env:LLAMA_MOE_CACHE_CPU_SHARE) {
     $share = 0.0
     if (-not [double]::TryParse($env:LLAMA_MOE_CACHE_CPU_SHARE,[ref]$share) -or $share -lt 0 -or $share -gt 1) { throw "LLAMA_MOE_CACHE_CPU_SHARE must be between 0 and 1." }
     $argsList += @("--moe-cache-cpu-share","$share")
+}
+if ($SpecType -eq "auto") {
+    $selector = Join-Path $PSScriptRoot "auto-spec.ps1"
+    if (-not (Test-Path $selector -PathType Leaf)) { throw "Automatic selector not found: $selector" }
+    & $selector -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -FitTargetMiB $FitTargetMiB -GpuLayers $GpuLayers
+    exit $LASTEXITCODE
 }
 if ($SpecType -ne "none") {
     $argsList += @("--spec-type",$SpecType,"--spec-draft-n-max","$SpecDraftNMax")
