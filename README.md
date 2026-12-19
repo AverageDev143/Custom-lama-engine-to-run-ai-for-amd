@@ -69,6 +69,8 @@ llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
 
 - [Adaptive runtime and model discovery guide](docs/strata-inspired-runtime.md)
 - [Intel Mac performance and Metal GPU offload guide](docs/intel-mac-performance.md)
+- [Windows Vulkan performance and benchmarking guide](docs/windows-performance.md)
+- [Windows Vulkan build helper](scripts/windows/build-vulkan.ps1)
 - [Intel Mac Metal build helper](scripts/apple/build-metal.sh)
 - Windows: `scripts/amd-local-launch.ps1`
 - macOS/Linux: `scripts/amd-local-launch.sh`
