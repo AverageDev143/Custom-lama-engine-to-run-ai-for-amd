@@ -69,8 +69,8 @@ if [[ "$GPU_LAYERS" == "auto" ]]; then
   fi
 fi
 if [[ "$GPU_LAYERS" =~ ^[0-9]+$ ]]; then
+  GPU_ARGS=(--n-gpu-layers "$GPU_LAYERS")
   if (( GPU_LAYERS > 0 )); then
-    GPU_ARGS=(--n-gpu-layers "$GPU_LAYERS")
     echo "GPU offload requested: up to $GPU_LAYERS layers (memory fitting remains enabled)."
   else
     echo "GPU offload disabled or no supported GPU backend detected; using CPU path."
