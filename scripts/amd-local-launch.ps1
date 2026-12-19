@@ -68,7 +68,9 @@ if (-not $ServerPath) {
     $candidates = @(
         (Join-Path $PSScriptRoot "..\build\bin\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build\bin\Release\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\RelWithDebInfo\llama-server.exe")
+        (Join-Path $PSScriptRoot "..\build\bin\RelWithDebInfo\llama-server.exe"),
+        (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\llama-server.exe"),
+        (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\Release\llama-server.exe")
     )
     $ServerPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
