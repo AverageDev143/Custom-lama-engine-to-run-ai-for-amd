@@ -59,10 +59,10 @@ if command -v sysctl >/dev/null 2>&1; then sysctl -n machdep.cpu.brand_string 2>
 if command -v system_profiler >/dev/null 2>&1; then system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Chipset Model|VRAM|Metal' || true; fi
 echo "llama.cpp devices:"
 DEVICE_LIST="$("$SERVER" --list-devices 2>&1)"
-printf "%s\\n" "$DEVICE_LIST"
+printf "%s\n" "$DEVICE_LIST"
 GPU_ARGS=()
 if [[ "$GPU_LAYERS" == "auto" ]]; then
-  if printf "%s\\n" "$DEVICE_LIST" | grep -Eiq '^[[:space:]]*(Metal|Vulkan|ROCm|CUDA|SYCL|OpenCL)[0-9]*:'; then
+  if printf "%s\n" "$DEVICE_LIST" | grep -Eiq '^[[:space:]]*(Metal|Vulkan|ROCm|CUDA|SYCL|OpenCL)[0-9]*:'; then
     GPU_LAYERS=99
   else
     GPU_LAYERS=0
