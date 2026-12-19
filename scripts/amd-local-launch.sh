@@ -5,12 +5,12 @@ PYTHON="$(command -v python3 || true)"
 [[ -n "$PYTHON" ]] || { echo "Python 3 is required for model discovery and memory preflight." >&2; exit 1; }
 ALLOW_LOW_MEMORY="$(printenv LOCAL_AI_ALLOW_LOW_MEMORY || echo 0)"
 MOE_CPU_SHARE="$(printenv LLAMA_MOE_CACHE_CPU_SHARE || true)"
-GPU_LAYERS="$(printenv LLAMA_GPU_LAYERS || echo auto)"
+GPU_LAYERS="$(printenv LLAMA_GPU_LAYERS || echo 0)"
 
 if [[ $# -gt 0 && ( "$1" == "--help" || "$1" == "-h" ) ]]; then
   echo "Usage: scripts/amd-local-launch.sh [model.gguf] [-- extra-llama-server-args]"
   echo "Omit model.gguf to discover GGUF models in LM Studio and Unsloth/Hugging Face caches."
-  echo "Set LLAMA_GPU_LAYERS=auto (default), 0, or a layer count to control GPU offload."
+  echo "Set LLAMA_GPU_LAYERS=auto, 0 (default), or a layer count to control GPU offload."
   echo "Set LOCAL_AI_ALLOW_LOW_MEMORY=1 to bypass the low-memory launch block (not recommended)."
   exit 0
 fi
