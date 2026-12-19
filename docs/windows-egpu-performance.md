@@ -1,131 +1,76 @@
-# Windows performance path: Legion Go + Radeon Pro WX 8200 eGPU
+# Windows AMD inference and automatic speculative selection
 
-This is the primary performance path for the Windows 11 machine. The target
-hardware currently documented for this setup is a Ryzen Z1 Extreme system and
-an external Radeon Pro WX 8200 with 8 GiB HBM2, connected over USB4. The
-external link can constrain workloads that frequently move tensors between
-system memory and the GPU.
+This is the primary runtime path for Windows 11. The scripts support AMD Vulkan devices, including external Radeon GPUs, but the actual llama-server device list must be checked rather than assuming the eGPU is active.
 
-## 1. Build a separate Vulkan Release server
+## Build and verify Vulkan
 
-Use a Visual Studio 2022 Developer PowerShell with CMake and the Vulkan SDK
-installed. From the repository root:
+Run in a Visual Studio 2022 Developer PowerShell with CMake and the Vulkan SDK:
 
-```powershell
+~~~powershell
 cmake --preset x64-windows-vulkan-release
 cmake --build build-x64-windows-vulkan-release --config Release --target llama-server
-```
-
-This uses the existing `x64-windows-vulkan-release` preset and writes to a
-separate build directory. It does not overwrite the existing `build` output.
-
-Check which devices the binary can actually use:
-
-```powershell
 .\build-x64-windows-vulkan-release\bin\llama-server.exe --list-devices
-```
+~~~
 
-The Vulkan list is authoritative. Confirm that the Radeon Pro WX 8200 appears.
-If it lists only the integrated Radeon GPU or CPU, do not assume the eGPU is
-being used. Check the Vulkan SDK, AMD driver, eGPU connection, and device list
-before benchmarking.
+Confirm the intended Radeon device appears. If it does not, resolve the driver, Vulkan SDK, and eGPU connection before benchmarking.
 
-## 2. Launch with automatic Vulkan offload
+## Normal launch
 
-```powershell
-.\scripts\amd-local-launch.ps1 "D:\Models\your-model.gguf" -ServerPath ".\build-x64-windows-vulkan-release\bin\llama-server.exe" -GpuLayers auto
-```
+~~~powershell
+.\scripts\amd-local-launch.ps1 "D:\Models\model.gguf" -ServerPath ".\build-x64-windows-vulkan-release\bin\llama-server.exe" -GpuLayers auto
+~~~
 
-The Windows launcher detects a Vulkan device and requests up to 99 GPU layers.
-The existing `--fit on` memory fitting remains enabled, with the configured
-fit margin. Check the startup log for the actual offloaded-layer count and
-which Vulkan device was selected. Device enumeration alone does not prove the
-WX 8200 is doing the inference work.
+For a CPU-only control, use -GpuLayers 0.
 
-For a CPU-only control run:
+## Automatic speculative selection
 
-```powershell
-.\scripts\amd-local-launch.ps1 "D:\Models\your-model.gguf" -ServerPath ".\build-x64-windows-vulkan-release\bin\llama-server.exe" -GpuLayers 0
-```
+~~~powershell
+.\scripts\amd-local-launch.ps1 "D:\Models\model.gguf" -ServerPath ".\build-x64-windows-vulkan-release\bin\llama-server.exe" -GpuLayers auto -SpecType auto
+~~~
 
-The default is `auto` on this experimental Windows branch. Use `-GpuLayers 0`
-to disable offload. A numeric value requests a specific maximum layer count.
+The selector compares a normal baseline, MTP, ngram-mod, and ngram-simple. It then tests optional external draft models listed in scripts/speculative-candidates.json.
 
-## 3. Benchmark without changing multiple variables
+For each candidate it:
+1. Checks available RAM. A separate draft is skipped unless its file size plus a 3 GiB reserve fits in current free RAM.
+2. Starts a separate server process using the same target model, context, GPU layer request, and fitting settings.
+3. Waits for the local /health endpoint.
+4. Sends repeated deterministic /completion requests and reads decode throughput from response timing fields.
+5. Stops the trial server, compares median decode tokens/second, and starts the fastest successful candidate.
 
-For CPU and Vulkan runs, keep the same GGUF, prompt, context size, generation
-length, and background workload. Record:
+The baseline ensures speculation is only selected when it beats normal generation in this screening benchmark. MTP only works when the target checkpoint contains compatible MTP heads. DFlash, DFlash2, DSpark, EAGLE-3, LiliCorr, and draft-simple require compatible draft artifacts. They are not interchangeable and cannot be safely selected from filenames alone.
 
-- Decode/generation tokens per second (not prompt-processing tokens/second).
-- Prompt-processing tokens per second separately.
-- Actual GPU-offloaded layer count and selected Vulkan device.
-- Peak system RAM, GPU memory use, and whether Windows starts paging.
-- GPU utilization and CPU utilization during generation.
+## Optional candidate manifest
 
-Run at least three trials after a warm-up and compare the median. Use the same
-short prompt and a fixed generation length. Do not compare one cold start with
-one warmed-up run.
+Copy scripts/speculative-candidates.example.json to scripts/speculative-candidates.json and edit the paths:
 
-## 4. MoE cache tuning comes after backend verification
+~~~json
+{
+  "version": 1,
+  "candidates": [
+    {
+      "type": "draft-dflash",
+      "draft_model": "D:\\Models\\compatible-dflash-draft.gguf",
+      "n_max": 3
+    },
+    {
+      "type": "draft-dspark",
+      "draft_model": "D:\\Models\\compatible-dspark-draft.gguf",
+      "n_max": 3
+    }
+  ]
+}
+~~~
 
-The existing engine already has an adaptive MoE expert cache. On an eGPU,
-cache misses and transfers across the USB4 link can dominate. Only after
-confirming the WX 8200 is selected, compare the default CPU miss share with
-small values such as `0.10` and `0.15`:
+Only list artifacts converted for the exact target model/backbone. No files are downloaded automatically.
 
-```powershell
-$env:LLAMA_MOE_CACHE_CPU_SHARE = "0.10"
-.\scripts\amd-local-launch.ps1 "D:\Models\your-model.gguf" -ServerPath ".\build-x64-windows-vulkan-release\bin\llama-server.exe" -GpuLayers auto
-```
+## Benchmark and safeguards
 
-Unset the override to return to the default:
+The default benchmark uses three measured runs of 48 generated tokens with a fixed prompt, seed, and greedy sampling. The median valid decode rate is used. This is a screening benchmark; representative workloads can rank methods differently.
 
-```powershell
-Remove-Item Env:LLAMA_MOE_CACHE_CPU_SHARE -ErrorAction SilentlyContinue
-```
+The target-model preflight retains the existing 2.5 GiB available-RAM floor and context reduction. Before loading a separate draft, the selector checks draft file size plus a 3 GiB free-RAM reserve. This is a screening heuristic, not a complete estimate of model, KV cache, or runtime memory. llama.cpp memory fitting remains enabled for every candidate.
 
-These values are experiments, not guaranteed improvements. CPU-side expert
-work can compete with token sampling and other CPU work, so keep a setting
-only if repeated decode measurements improve without increasing paging or
-instability.
+Windows Vulkan does not provide consistent per-process free-VRAM telemetry across AMD driver versions. Failed initialization or benchmarking rejects a candidate, but the selector cannot guarantee protection from every driver reset, allocation spike, or hardware fault. Trial logs are retained in a temporary directory printed by the selector.
 
-## 5. MTP and speculative decoding
+## Rollback
 
-The server build in this repository documents `draft-mtp` support. MTP uses
-prediction heads attached to the target model itself; it does not use a
-separate small draft GGUF. It only works when the target architecture and
-checkpoint actually contain compatible MTP heads. A normal Qwen 7B GGUF
-without those heads cannot gain MTP by setting a flag.
-
-For a compatible MTP checkpoint, try:
-
-```powershell
-.\scripts\amd-local-launch.ps1 "D:\Models\mtp-capable-model.gguf" -ServerPath ".\build-x64-windows-vulkan-release\bin\llama-server.exe" -GpuLayers auto -SpecType draft-mtp -SpecDraftNMax 3
-```
-
-Start with 3 draft tokens. Then compare 2, 3, 4 and 6 using the same prompt
-and generation length. Keep the value that improves median decode speed
-without excessive VRAM use or instability. MTP is opt-in; the normal launch
-path remains non-speculative.
-
-For ordinary models that do not have MTP heads, a compatible separate draft
-model can be tested with `-SpecType draft-simple -SpecDraftModel
-"D:\Models\small-draft.gguf"`. The draft should be compatible with the
-target tokenizer and architecture. An unsuitable draft can make inference
-slower, consume more memory, or fail to load. The launcher does not silently
-download a draft model or substitute an incompatible one.
-
-Other documented modes include EAGLE-3, DFlash/DSpark and n-gram speculation.
-They require their corresponding compatible draft artifacts or workloads;
-they are not universal speed switches. See [speculative decoding](speculative.md)
-for supported modes and model conversion requirements.
-
-## Safety and rollback
-
-Do not reduce the RAM preflight floor or fit margin to force a larger model
-onto the eGPU. Keep the original CPU build available. If Vulkan initialization
-fails, the device is not listed, the server crashes, or decode speed is worse,
-run with `-GpuLayers 0` and use the CPU path while collecting logs.
-
-A Vulkan-enabled build is not itself proof of acceleration. Verify the
-selected device and actual layer offload in the server startup output.
+Use the default -SpecType none and, if needed, -GpuLayers 0 to return to non-speculative CPU inference. Keep a known-good server build available. Remove candidates from the manifest if they repeatedly fail and retain their logs for diagnosis.
