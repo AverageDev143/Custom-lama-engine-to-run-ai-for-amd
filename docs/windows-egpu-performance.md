@@ -67,7 +67,7 @@ Only list artifacts converted for the exact target model/backbone. No files are 
 
 The default benchmark uses three measured runs of 48 generated tokens with a fixed prompt, seed, and greedy sampling. The median valid decode rate is used. This is a screening benchmark; representative workloads can rank methods differently.
 
-The target-model preflight retains the existing 2.5 GiB available-RAM floor and context reduction. Before loading a separate draft, the selector checks draft file size plus a 3 GiB free-RAM reserve. This is a screening heuristic, not a complete estimate of model, KV cache, or runtime memory. llama.cpp memory fitting remains enabled for every candidate.
+The target-model preflight retains the existing 2.5 GiB available-RAM floor and context reduction. Before loading a separate draft, the selector checks target and draft file sizes plus a 3 GiB free-RAM reserve. This is a screening heuristic, not a complete estimate of model, KV cache, or runtime memory. llama.cpp memory fitting remains enabled for every candidate.
 
 Windows Vulkan does not provide consistent per-process free-VRAM telemetry across AMD driver versions. Failed initialization or benchmarking rejects a candidate, but the selector cannot guarantee protection from every driver reset, allocation spike, or hardware fault. Trial logs are retained in a temporary directory printed by the selector.
 
