@@ -5,10 +5,12 @@ PYTHON="$(command -v python3 || true)"
 [[ -n "$PYTHON" ]] || { echo "Python 3 is required for model discovery and memory preflight." >&2; exit 1; }
 ALLOW_LOW_MEMORY="$(printenv LOCAL_AI_ALLOW_LOW_MEMORY || echo 0)"
 MOE_CPU_SHARE="$(printenv LLAMA_MOE_CACHE_CPU_SHARE || true)"
+GPU_LAYERS="$(printenv LLAMA_GPU_LAYERS || echo auto)"
 
 if [[ $# -gt 0 && ( "$1" == "--help" || "$1" == "-h" ) ]]; then
   echo "Usage: scripts/amd-local-launch.sh [model.gguf] [-- extra-llama-server-args]"
   echo "Omit model.gguf to discover GGUF models in LM Studio and Unsloth/Hugging Face caches."
+  echo "Set LLAMA_GPU_LAYERS=auto (default), 0, or a layer count to control GPU offload."
   echo "Set LOCAL_AI_ALLOW_LOW_MEMORY=1 to bypass the low-memory launch block (not recommended)."
   exit 0
 fi
@@ -56,14 +58,34 @@ echo "OS: $(uname -s) $(uname -m)"
 if command -v sysctl >/dev/null 2>&1; then sysctl -n machdep.cpu.brand_string 2>/dev/null || true; fi
 if command -v system_profiler >/dev/null 2>&1; then system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Chipset Model|VRAM|Metal' || true; fi
 echo "llama.cpp devices:"
-"$SERVER" --list-devices
+DEVICE_LIST="$("$SERVER" --list-devices 2>&1)"
+printf "%s\\n" "$DEVICE_LIST"
+GPU_ARGS=()
+if [[ "$GPU_LAYERS" == "auto" ]]; then
+  if printf "%s\\n" "$DEVICE_LIST" | grep -Eiq '^[[:space:]]*(Metal|Vulkan|ROCm|CUDA|SYCL|OpenCL)[0-9]*:'; then
+    GPU_LAYERS=99
+  else
+    GPU_LAYERS=0
+  fi
+fi
+if [[ "$GPU_LAYERS" =~ ^[0-9]+$ ]]; then
+  if (( GPU_LAYERS > 0 )); then
+    GPU_ARGS=(--n-gpu-layers "$GPU_LAYERS")
+    echo "GPU offload requested: up to $GPU_LAYERS layers (memory fitting remains enabled)."
+  else
+    echo "GPU offload disabled or no supported GPU backend detected; using CPU path."
+  fi
+else
+  echo "Invalid LLAMA_GPU_LAYERS='$GPU_LAYERS' (use auto, 0, or a non-negative integer)." >&2
+  exit 2
+fi
 echo "API: http://127.0.0.1:$PORT"
 echo "Metrics: http://127.0.0.1:$PORT/metrics"
 echo "Slots: http://127.0.0.1:$PORT/slots"
 echo "Safety: context=$CONTEXT, batch=256, ubatch=128, fit margin=$FIT_TARGET MiB, parallel=$PARALLEL"
 
 if [[ -n "$MOE_CPU_SHARE" ]]; then
-  exec "$SERVER" --model "$MODEL" --ctx-size "$CONTEXT" --parallel "$PARALLEL" --batch-size 256 --ubatch-size 128 --fit on --fit-ctx 1024 --fit-target "$FIT_TARGET" --host 127.0.0.1 --port "$PORT" --metrics --slots --moe-cache-fit --lazy-mode auto --moe-cache-cpu-share "$MOE_CPU_SHARE" "$@"
+  exec "$SERVER" --model "$MODEL" "${GPU_ARGS[@]}" --ctx-size "$CONTEXT" --parallel "$PARALLEL" --batch-size 256 --ubatch-size 128 --fit on --fit-ctx 1024 --fit-target "$FIT_TARGET" --host 127.0.0.1 --port "$PORT" --metrics --slots --moe-cache-fit --lazy-mode auto --moe-cache-cpu-share "$MOE_CPU_SHARE" "$@"
 else
-  exec "$SERVER" --model "$MODEL" --ctx-size "$CONTEXT" --parallel "$PARALLEL" --batch-size 256 --ubatch-size 128 --fit on --fit-ctx 1024 --fit-target "$FIT_TARGET" --host 127.0.0.1 --port "$PORT" --metrics --slots --moe-cache-fit --lazy-mode auto "$@"
+  exec "$SERVER" --model "$MODEL" "${GPU_ARGS[@]}" --ctx-size "$CONTEXT" --parallel "$PARALLEL" --batch-size 256 --ubatch-size 128 --fit on --fit-ctx 1024 --fit-target "$FIT_TARGET" --host 127.0.0.1 --port "$PORT" --metrics --slots --moe-cache-fit --lazy-mode auto "$@"
 fi
