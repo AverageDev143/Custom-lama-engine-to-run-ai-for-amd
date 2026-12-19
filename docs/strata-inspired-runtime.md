@@ -85,11 +85,12 @@ default with identical prompts and context.
 ## macOS (Mid-2015 Intel MacBook Pro)
 
 Build a CPU-capable binary first. Metal availability for the Radeon R9 M370X
-depends on the OCLP/macOS driver stack and exact build. The launcher requests
-up to 99 GPU layers automatically only when `--list-devices` reports a
-supported backend; `--fit on` remains enabled to fit device memory. If no
-Metal device is listed, the launcher uses the CPU path. Build an isolated
-Metal-enabled server with `scripts/apple/build-metal.sh` and follow
+depends on the OCLP/macOS driver stack and exact build. GPU offload is
+opt-in with `LLAMA_GPU_LAYERS=auto`; only then does the launcher request up to
+99 GPU layers when `--list-devices` reports a supported backend. `--fit on`
+remains enabled to fit device memory. Without the opt-in, the existing CPU
+path is preserved. Build an isolated Metal-enabled server with
+`scripts/apple/build-metal.sh` and follow
 [the Intel Mac performance guide](intel-mac-performance.md). Verify the
 actual offloaded-layer count in the server startup log; device detection alone
 does not prove that Metal inference is faster.
