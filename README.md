@@ -68,6 +68,8 @@ llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
 #### AMD multi-platform launcher (experimental)
 
 - [Adaptive runtime and model discovery guide](docs/strata-inspired-runtime.md)
+- [Intel Mac performance and Metal GPU offload guide](docs/intel-mac-performance.md)
+- [Intel Mac Metal build helper](scripts/apple/build-metal.sh)
 - Windows: `scripts/amd-local-launch.ps1`
 - macOS/Linux: `scripts/amd-local-launch.sh`
 - [Local model scanner](scripts/discover-local-models.py) (LM Studio and Hugging Face/Unsloth caches)
