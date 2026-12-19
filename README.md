@@ -27,10 +27,22 @@ cmake --build build-x64-windows-vulkan-release --config Release --target llama-s
 
 Confirm that the intended Radeon GPU appears. A Vulkan build alone does not prove the eGPU is selected or faster.
 
-Launch normally:
+Launch with the short entry point (it discovers local GGUF models and prompts you to choose one if no model is supplied):
 
 ~~~powershell
-.\scripts\amd-local-launch.ps1 "D:\Models\model.gguf" -ServerPath ".\build-x64-windows-vulkan-release\bin\llama-server.exe" -GpuLayers auto
+.\run-ai.ps1
+~~~
+
+Or select a model explicitly:
+
+~~~powershell
+.\run-ai.ps1 "D:\Models\model.gguf"
+~~~
+
+The launcher automatically searches the documented Vulkan build output as well as the standard llama.cpp build folders. You can still pass advanced launcher options, for example:
+
+~~~powershell
+.\run-ai.ps1 "D:\Models\model.gguf" -Context 4096 -GpuLayers auto
 ~~~
 
 Use -GpuLayers 0 for a CPU-only control run. The API binds to 127.0.0.1 by default.
