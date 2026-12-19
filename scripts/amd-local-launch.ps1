@@ -7,6 +7,9 @@ param(
     [int]$Port = 9931,
     [int]$FitTargetMiB = 1024,
     [ValidatePattern('^(auto|[0-9]+)$')][string]$GpuLayers = "auto",
+    [ValidateSet("none","draft-mtp","draft-simple","draft-eagle3","draft-dflash","draft-dflash2","draft-dspark","draft-lilicorr","ngram-cache","ngram-simple","ngram-map-k","ngram-map-k4v","ngram-mod")][string]$SpecType = "none",
+    [ValidateRange(1,64)][int]$SpecDraftNMax = 3,
+    [string]$SpecDraftModel,
     [switch]$AllowLowMemory,
     [switch]$NoMoeCacheFit,
     [switch]$NoLazyLoading,
@@ -123,6 +126,16 @@ if ($env:LLAMA_MOE_CACHE_CPU_SHARE) {
     $share = 0.0
     if (-not [double]::TryParse($env:LLAMA_MOE_CACHE_CPU_SHARE,[ref]$share) -or $share -lt 0 -or $share -gt 1) { throw "LLAMA_MOE_CACHE_CPU_SHARE must be between 0 and 1." }
     $argsList += @("--moe-cache-cpu-share","$share")
+}
+if ($SpecType -ne "none") {
+    $argsList += @("--spec-type",$SpecType,"--spec-draft-n-max","$SpecDraftNMax")
+    if ($SpecDraftModel) {
+        if (-not (Test-Path $SpecDraftModel -PathType Leaf)) { throw "Speculative draft model not found: $SpecDraftModel" }
+        $argsList += @("--spec-draft-model",(Resolve-Path $SpecDraftModel).Path)
+    }
+    Write-Host ("Speculative decoding: {0} (max draft tokens: {1})" -f $SpecType,$SpecDraftNMax) -ForegroundColor Cyan
+} elseif ($SpecDraftModel) {
+    throw "-SpecDraftModel requires an explicit -SpecType."
 }
 if ($ExtraArgs) { $argsList += $ExtraArgs }
 Write-Host ""
