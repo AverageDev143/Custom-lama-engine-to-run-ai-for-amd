@@ -35,7 +35,7 @@ if(!(Test-Path $Model -PathType Leaf)){throw "Target model not found: $Model"}
 if(!(Test-Path $ServerPath -PathType Leaf)){throw "llama-server not found: $ServerPath"}
 if($Trials -lt 2 -or $Trials -gt 7){throw "Trials must be 2 through 7."}
 if($Tokens -lt 24 -or $Tokens -gt 128){throw "Tokens must be 24 through 128."}
-$Model=(Resolve-Path $Model).Path;$ServerPath=(Resolve-Path $ServerPath).Path
+$Model=(Resolve-Path $Model).Path;$ServerPath=(Resolve-Path $ServerPath).Path;$targetBytes=(Get-Item $Model).Length
 $base=@("--model",$Model,"--n-gpu-layers",$GpuLayers,"--ctx-size","$Context","--parallel","$Parallel","--batch-size","256","--ubatch-size","128","--fit","on","--fit-ctx","1024","--fit-target","$FitTargetMiB","--host","127.0.0.1","--port","$Port","--slots","--metrics","--moe-cache-fit","--lazy-mode","auto")
 $candidates=@(
  [pscustomobject]@{Name="none baseline";Type="none";Draft="";N=$DraftNMax;Bytes=0},
@@ -60,7 +60,7 @@ $results=@();$best=$null;$logs=Join-Path $env:TEMP ("amd-spec-"+[guid]::NewGuid(
 try{
  foreach($c in $candidates){
   $free=Get-FreeRam
-  if($c.Bytes -gt 0 -and $free -lt ($c.Bytes+3GB)){Write-Warning "Skipping $($c.Name): draft file plus 3 GiB system reserve does not fit current free RAM.";continue}
+  if($c.Bytes -gt 0 -and $free -lt ($targetBytes+$c.Bytes+3GB)){Write-Warning "Skipping $($c.Name): target and draft file sizes plus a 3 GiB system reserve exceed current free RAM.";continue}
   $argsList=@($base);if($c.Type -ne "none"){$argsList+=@("--spec-type",$c.Type,"--spec-draft-n-max","$($c.N)");if($c.Draft){$argsList+=@("--spec-draft-model",$c.Draft)}}
   $log=Join-Path $logs (($c.Type -replace '[^a-zA-Z0-9_-]','_')+".log");$p=$null
   Write-Host "Testing $($c.Name) ..." -ForegroundColor Yellow
