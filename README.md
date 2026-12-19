@@ -64,7 +64,7 @@ Supported external types: draft-simple, draft-eagle3, draft-dflash, draft-dflash
 ### Memory limits
 
 - Target-model preflight retains its 2.5 GiB available-RAM floor and context reduction.
-- Before loading a separate draft, the selector requires the draft file size plus a 3 GiB free-RAM reserve. This is a screening heuristic, not an exact resident-memory estimate.
+- Before loading a separate draft, the selector requires the target and draft file sizes plus a 3 GiB free-RAM reserve. This is a screening heuristic, not an exact resident-memory estimate.
 - llama.cpp memory fitting remains enabled for every candidate.
 - Windows Vulkan drivers do not expose consistent per-process free-VRAM telemetry. Startup and benchmark failures are rejected, but no software layer can guarantee that a driver will never reset.
 
