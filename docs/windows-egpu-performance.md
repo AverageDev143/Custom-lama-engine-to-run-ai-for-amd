@@ -89,6 +89,37 @@ work can compete with token sampling and other CPU work, so keep a setting
 only if repeated decode measurements improve without increasing paging or
 instability.
 
+## 5. MTP and speculative decoding
+
+The server build in this repository documents `draft-mtp` support. MTP uses
+prediction heads attached to the target model itself; it does not use a
+separate small draft GGUF. It only works when the target architecture and
+checkpoint actually contain compatible MTP heads. A normal Qwen 7B GGUF
+without those heads cannot gain MTP by setting a flag.
+
+For a compatible MTP checkpoint, try:
+
+```powershell
+.\scripts\amd-local-launch.ps1 "D:\Models\mtp-capable-model.gguf" -ServerPath ".\build-x64-windows-vulkan-release\bin\llama-server.exe" -GpuLayers auto -SpecType draft-mtp -SpecDraftNMax 3
+```
+
+Start with 3 draft tokens. Then compare 2, 3, 4 and 6 using the same prompt
+and generation length. Keep the value that improves median decode speed
+without excessive VRAM use or instability. MTP is opt-in; the normal launch
+path remains non-speculative.
+
+For ordinary models that do not have MTP heads, a compatible separate draft
+model can be tested with `-SpecType draft-simple -SpecDraftModel
+"D:\Models\small-draft.gguf"`. The draft should be compatible with the
+target tokenizer and architecture. An unsuitable draft can make inference
+slower, consume more memory, or fail to load. The launcher does not silently
+download a draft model or substitute an incompatible one.
+
+Other documented modes include EAGLE-3, DFlash/DSpark and n-gram speculation.
+They require their corresponding compatible draft artifacts or workloads;
+they are not universal speed switches. See [speculative decoding](speculative.md)
+for supported modes and model conversion requirements.
+
 ## Safety and rollback
 
 Do not reduce the RAM preflight floor or fit margin to force a larger model
