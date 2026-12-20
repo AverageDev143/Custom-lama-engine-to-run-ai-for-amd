@@ -15,7 +15,7 @@ A Windows-first local inference runtime built on [llama.cpp](https://github.com/
 
 ## Windows 11 quick start
 
-Requirements: PowerShell 5.1+, Python 3, internet access for the first runtime install, and a compatible AMD Vulkan driver for GPU offload. The launcher checks recent official llama.cpp releases for the Windows x64 Vulkan asset (the stable release endpoint may not contain Windows binaries), downloads it into this checkout's `.runtime/llama.cpp/` folder, and falls back to the Windows x64 CPU archive if needed. When GitHub supplies an asset SHA-256 digest, the installer verifies it before extraction.
+Requirements: PowerShell 5.1+, Python 3, internet access for the first runtime install, and a compatible AMD Vulkan driver for GPU offload. The launcher checks recent official llama.cpp releases for the Windows x64 Vulkan asset (the stable release endpoint may not contain Windows binaries), downloads it into `%LOCALAPPDATA%\AMDLocalAI\llama.cpp\`, shared by future ZIP/source updates for the same Windows account, and falls back to the Windows x64 CPU archive if needed. Existing project-local runtimes are migrated into this cache when possible. When GitHub supplies an asset SHA-256 digest, the installer verifies it before extraction.
 
 Build from a Visual Studio 2022 Developer PowerShell with CMake and Vulkan SDK:
 
@@ -39,7 +39,7 @@ Or select a model explicitly:
 .\run-ai.ps1 "D:\Models\model.gguf"
 ~~~
 
-The launcher prefers its private runtime and local build folders. It never searches the global PATH for `llama-server.exe`, so it will not accidentally use another application's runtime. The private download is ignored by Git and stays inside this project. Pass `-ServerPath` only to explicitly override it. Advanced options:
+The launcher prefers its private runtime and local build folders. It never searches the global PATH for `llama-server.exe`, so it will not accidentally use another application's runtime. The private runtime stays outside the project and is reused when you extract newer project versions. Pass `-ServerPath` only to explicitly override it. Advanced options:
 
 ~~~powershell
 .\run-ai.ps1 "D:\Models\model.gguf" -Context 4096 -GpuLayers auto
