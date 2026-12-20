@@ -47,7 +47,9 @@ if (-not $Model) {
         $last = [math]::Min($first + $pageSize - 1,$filtered.Count - 1)
         Write-Host ""
         Write-Host "LOCAL GGUF MODELS" -ForegroundColor Cyan
-        Write-Host ("Showing {0}-{1} of {2} | Page {3}/{4}" -f ($(if($filtered.Count){$first+1}else{0}),$(if($filtered.Count){$last+1}else{0}),$filtered.Count,$page+1,$pageCount)) -ForegroundColor DarkGray
+        $shownStart = 0; $shownEnd = 0
+        if ($filtered.Count -gt 0) { $shownStart = $first + 1; $shownEnd = $last + 1 }
+        Write-Host ("Showing {0}-{1} of {2} | Page {3}/{4}" -f $shownStart,$shownEnd,$filtered.Count,($page+1),$pageCount) -ForegroundColor DarkGray
         if ($filtered.Count -eq 0) {
             Write-Host "No models match that search." -ForegroundColor Yellow
         } else {
