@@ -1,112 +1,112 @@
-# Installs a private llama.cpp runtime in the per-user cache; never touches global PATH or other AI apps.
+# Installs the Unsloth llama.cpp fork's Windows Vulkan prebuilt into a private per-user cache.
+# Release assets and SHA-256 values are selected from the fork's published manifest.
 [CmdletBinding()]
 param([ValidateSet("auto","vulkan","cpu")][string]$Backend = "auto")
 $ErrorActionPreference = "Stop"
 
-$runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp"
-$legacyRoot = Join-Path (Split-Path $PSScriptRoot -Parent) ".runtime\llama.cpp"
+$runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\unsloth"
 New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
 $headers = @{ "User-Agent" = "AMD-Local-AI-Engine"; "Accept" = "application/vnd.github+json" }
+$repo = "unslothai/llama.cpp"
+$api = "https://api.github.com/repos/$repo/releases?per_page=30"
 
-Write-Host "Checking official llama.cpp release assets..." -ForegroundColor Cyan
-# The stable /releases/latest endpoint may contain only nightly-tag.txt.
-# Windows binaries are published on the rolling bNNNNN prerelease releases.
-$releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100" -Headers $headers)
-$selectedRelease = $null
-$asset = $null
-$assetPattern = if ($Backend -eq "cpu") {
-    '^llama-(?:b[0-9]+-)?bin-win-cpu-x64\.zip$'
-} else {
-    '^llama-(?:b[0-9]+-)?bin-win-vulkan-x64\.zip$'
+function Get-AuthenticodeInventory([string]$Root) {
+    @(Get-ChildItem -LiteralPath $Root -Recurse -File -Include *.exe,*.dll | ForEach-Object {
+        $sig = Get-AuthenticodeSignature -LiteralPath $_.FullName
+        [PSCustomObject]@{ Path=$_.FullName; Status=[string]$sig.Status; Signer=if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { "" } }
+    })
+}
+function Test-SmartAppControlEnforcement {
+    try {
+        $v = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy" -Name "VerifiedAndReputablePolicyState" -ErrorAction Stop).VerifiedAndReputablePolicyState
+        return ([int]$v -eq 1)
+    } catch { return $false }
+}
+function Assert-RuntimeSignatures([string]$Root) {
+    if (-not (Test-SmartAppControlEnforcement)) { return }
+    $inventory = @(Get-AuthenticodeInventory -Root $Root)
+    $bad = @($inventory | Where-Object { $_.Status -ne "Valid" })
+    if ($bad.Count -gt 0) {
+        $examples = ($bad | Select-Object -First 8 | ForEach-Object { "$($_.Status): $([IO.Path]::GetFileName($_.Path))" }) -join "; "
+        throw "Smart App Control is enforcing. The Unsloth runtime contains EXE/DLL files Windows does not report as Authenticode-valid: $examples. The engine stopped before loading them. No Windows security settings were changed."
+    }
 }
 
-foreach ($candidate in $releases) {
-    $candidateAsset = @($candidate.assets | Where-Object { $_.name -match $assetPattern } | Select-Object -First 1)
-    if ($candidateAsset.Count -gt 0) {
-        $selectedRelease = $candidate
-        $asset = $candidateAsset[0]
+Write-Host "Checking Unsloth llama.cpp releases..." -ForegroundColor Cyan
+$releases = @(Invoke-RestMethod -Uri $api -Headers $headers)
+$chosen = $null
+$chosenAsset = $null
+$chosenHash = $null
+$requestedKinds = if ($Backend -eq "cpu") { @("windows-cpu") } else { @("windows-vulkan","windows-cpu") }
+
+foreach ($release in $releases) {
+    if ($release.draft -or $release.prerelease) { continue }
+    $assetMap = @{}
+    foreach ($a in $release.assets) { $assetMap[[string]$a.name] = $a }
+    $manifestAsset = $assetMap["llama-prebuilt-manifest.json"]
+    $checksumsAsset = $assetMap["llama-prebuilt-sha256.json"]
+    if (-not $manifestAsset -or -not $checksumsAsset) { continue }
+    try {
+        $manifest = Invoke-RestMethod -Uri $manifestAsset.browser_download_url -Headers @{ "User-Agent" = "AMD-Local-AI-Engine" }
+        $checksums = Invoke-RestMethod -Uri $checksumsAsset.browser_download_url -Headers @{ "User-Agent" = "AMD-Local-AI-Engine" }
+    } catch { continue }
+    foreach ($kind in $requestedKinds) {
+        $artifact = @($manifest.artifacts | Where-Object { $_.install_kind -eq $kind -and $assetMap.ContainsKey([string]$_.asset_name) } | Select-Object -First 1)
+        if ($artifact.Count -eq 0) { continue }
+        $assetName = [string]$artifact[0].asset_name
+        $hashEntry = $checksums.artifacts.$assetName
+        if (-not $hashEntry -or [string]$hashEntry.sha256 -notmatch '^[0-9a-fA-F]{64}$') { continue }
+        $chosen = $release
+        $chosenAsset = $assetMap[$assetName]
+        $chosenHash = [string]$hashEntry.sha256
         break
     }
+    if ($chosen) { break }
 }
 
-if (-not $asset -and $Backend -eq "auto") {
-    Write-Warning "No Windows x64 Vulkan archive found in recent releases; looking for the CPU build."
-    foreach ($candidate in $releases) {
-        $candidateAsset = @($candidate.assets | Where-Object { $_.name -match '^llama-(?:b[0-9]+-)?bin-win-cpu-x64\.zip$' } | Select-Object -First 1)
-        if ($candidateAsset.Count -gt 0) {
-            $selectedRelease = $candidate
-            $asset = $candidateAsset[0]
-            break
-        }
-    }
+if (-not $chosen) {
+    throw "No published Unsloth Windows x64 $Backend prebuilt with a manifest-approved SHA-256 was found in the 30 most recent stable releases."
 }
-if (-not $asset) {
-    $sampleNames = @($releases | ForEach-Object { $_.assets } | ForEach-Object { $_.name } | Where-Object { $_ -match 'win-(vulkan|cpu)-x64' } | Select-Object -First 12)
-    $diagnostic = if ($sampleNames.Count -gt 0) { $sampleNames -join ", " } else { "GitHub returned no Windows Vulkan/CPU x64 asset names." }
-    throw "No compatible Windows x64 $Backend archive found in the 100 most recent llama.cpp releases. Windows asset names seen: $diagnostic"
-}
-
-# Derive the build tag from the matched asset when possible; this avoids PowerShell
-# array unrolling of tag_name when the API response contains multiple releases.
-$releaseTag = [string]$asset.name
-if ($releaseTag -match '^llama-(b[0-9]+)-') {
-    $releaseTag = $Matches[1]
-} else {
-    $releaseTag = [string](@($selectedRelease)[0].tag_name)
-}
-$installDir = Join-Path $runtimeRoot $releaseTag
-$existing = Get-ChildItem -Path $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-# One-time migration from older project-local ZIP installs.
-if (-not $existing -and (Test-Path $legacyRoot)) {
-    $legacyServer = Get-ChildItem -Path $legacyRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName.Contains([IO.Path]::DirectorySeparatorChar + $releaseTag + [IO.Path]::DirectorySeparatorChar) } | Select-Object -First 1
-    if ($legacyServer) {
-        New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-        Copy-Item -Path (Join-Path $legacyServer.Directory.FullName "*") -Destination $installDir -Recurse -Force
-        $existing = Get-ChildItem -Path $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($existing) { Write-Host "Migrated existing llama.cpp into the persistent user cache." -ForegroundColor Green }
-    }
-}
+$tag = [string]$chosen.tag_name
+$installDir = Join-Path $runtimeRoot $tag
+$existing = Get-ChildItem -LiteralPath $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($existing) {
-    Write-Host ("Using cached llama.cpp {0}" -f $releaseTag) -ForegroundColor Green
+    Assert-RuntimeSignatures -Root $existing.Directory.FullName
+    Write-Host "Using cached Unsloth llama.cpp $tag" -ForegroundColor Green
     Write-Output $existing.FullName
     return
 }
 
-$tempZip = Join-Path $env:TEMP ("amd-local-llama-" + [guid]::NewGuid().ToString("N") + ".zip")
-# Extract from a short TEMP path to avoid legacy MAX_PATH failures caused by
-# deeply nested project checkout paths.
-$tempDir = Join-Path $env:TEMP ("alrt-" + [guid]::NewGuid().ToString("N"))
+$tempZip = Join-Path $env:TEMP ("amd-unsloth-llama-" + [guid]::NewGuid().ToString("N") + ".zip")
+$tempDir = Join-Path $env:TEMP ("aulrt-" + [guid]::NewGuid().ToString("N"))
 try {
-    Write-Host ("Downloading {0} from {1} ({2:N1} MB)..." -f $asset.name,$releaseTag,($asset.size / 1MB)) -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tempZip -Headers @{ "User-Agent" = "AMD-Local-AI-Engine" } -UseBasicParsing
-    if (-not (Test-Path $tempZip) -or (Get-Item $tempZip).Length -lt 1MB) {
-        throw "The llama.cpp archive download is missing or unexpectedly small."
+    Write-Host ("Downloading {0} from {1} ({2:N1} MB)..." -f $chosenAsset.name,$tag,($chosenAsset.size / 1MB)) -ForegroundColor Cyan
+    Invoke-WebRequest -Uri $chosenAsset.browser_download_url -OutFile $tempZip -Headers @{ "User-Agent" = "AMD-Local-AI-Engine" } -UseBasicParsing
+    $actualHash = (Get-FileHash -LiteralPath $tempZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -ne $chosenHash.ToLowerInvariant()) {
+        throw "Unsloth manifest SHA-256 verification failed for $($chosenAsset.name)."
     }
-
-    # Verify the SHA-256 digest supplied by GitHub when available.
-    if ($asset.digest -and $asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
-        $actualHash = (Get-FileHash -LiteralPath $tempZip -Algorithm SHA256).Hash.ToLowerInvariant()
-        $expectedHash = $Matches[1].ToLowerInvariant()
-        if ($actualHash -ne $expectedHash) {
-            throw "SHA-256 verification failed for the downloaded llama.cpp archive."
-        }
-        Write-Host "Archive SHA-256 verified." -ForegroundColor DarkGray
+    if ($chosenAsset.digest -and $chosenAsset.digest -match '^sha256:([0-9a-fA-F]{64})$' -and $actualHash -ne $Matches[1].ToLowerInvariant()) {
+        throw "GitHub's release digest disagrees with the Unsloth manifest digest."
     }
-
+    Write-Host "Unsloth manifest SHA-256 verified." -ForegroundColor Green
     New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
     Expand-Archive -LiteralPath $tempZip -DestinationPath $tempDir -Force
-    $server = Get-ChildItem -Path $tempDir -Filter "llama-server.exe" -File -Recurse | Select-Object -First 1
-    if (-not $server) { throw "The downloaded archive did not contain llama-server.exe." }
-
+    $server = Get-ChildItem -LiteralPath $tempDir -Filter "llama-server.exe" -File -Recurse | Select-Object -First 1
+    if (-not $server) { throw "The selected Unsloth archive did not contain llama-server.exe." }
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
     Copy-Item -Path (Join-Path $server.Directory.FullName "*") -Destination $installDir -Recurse -Force
-    $installed = Get-ChildItem -Path $installDir -Filter "llama-server.exe" -File -Recurse | Select-Object -First 1
-    if (-not $installed) { throw "Installation completed but llama-server.exe could not be located." }
-
-    Write-Host ("Installed isolated llama.cpp {0} ({1})" -f $releaseTag,$asset.name) -ForegroundColor Green
+    $installed = Get-ChildItem -LiteralPath $installDir -Filter "llama-server.exe" -File -Recurse | Select-Object -First 1
+    if (-not $installed) { throw "Unsloth runtime extraction completed but llama-server.exe is missing." }
+    Assert-RuntimeSignatures -Root $installed.Directory.FullName
+    Write-Host ("Installed Unsloth llama.cpp {0} ({1})" -f $tag,$chosenAsset.name) -ForegroundColor Green
     Write-Output $installed.FullName
 }
+catch {
+    if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force -ErrorAction SilentlyContinue }
+    throw
+}
 finally {
-    if (Test-Path $tempZip) { Remove-Item -LiteralPath $tempZip -Force -ErrorAction SilentlyContinue }
-    if (Test-Path $tempDir) { Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $tempZip) { Remove-Item -LiteralPath $tempZip -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $tempDir) { Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
