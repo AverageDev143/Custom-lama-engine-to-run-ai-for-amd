@@ -2,83 +2,102 @@
 param(
  [Parameter(Mandatory=$true)][string]$Model,
  [Parameter(Mandatory=$true)][string]$ServerPath,
- [int]$Context=4096,[int]$Parallel=1,[int]$Port=9931,[int]$FitTargetMiB=1024,
- [string]$GpuLayers="auto",[int]$DraftNMax=3,[string]$CandidateFile="",[int]$Trials=3,[int]$Tokens=48
+ [ValidateRange(40960,262144)][int]$Context=40960,
+ [int]$Parallel=1,[int]$Port=9932,[int]$FitTargetMiB=4486,[int]$MaxGpuUsageMiB=7168,
+ [string]$GpuLayers="auto",[string]$ApiKey="local-engine",[string]$KvCacheType="q4_0",
+ [Parameter(Mandatory=$true)][string]$OutputProfile,[switch]$BenchmarkOnly
 )
 $ErrorActionPreference="Stop"
-function Stop-Child($p) { if($p -and -not $p.HasExited){try{$p.Kill();$p.WaitForExit(5000)|Out-Null}catch{}} }
-function Get-FreeRam { [int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1KB }
-function Wait-Ready($p) {
- $end=(Get-Date).AddSeconds(90)
- while((Get-Date)-lt $end){$p.Refresh();if($p.HasExited){return $false}
-  try{$h=Invoke-RestMethod "http://127.0.0.1:$Port/health" -TimeoutSec 2;if($h){return $true}}catch{}
-  Start-Sleep -Milliseconds 500
- };return $false
-}
-function Measure-Rate($p) {
- $rates=@();$body=@{prompt="Explain how a computer executes a sequence of instructions.";n_predict=$Tokens;temperature=0;seed=1234;cache_prompt=$false}|ConvertTo-Json -Compress
- for($i=0;$i -lt $Trials;$i++){
-  try{$r=Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/completion" -ContentType "application/json" -Body $body -TimeoutSec 240
-   $p.Refresh();if($p.HasExited){return $null};$v=0.0
-   if($r.timings.predicted_per_second){$v=[double]$r.timings.predicted_per_second}
-   elseif($r.timings.predicted_ms -gt 0 -and $r.timings.predicted_n -gt 0){$v=1000.0*[double]$r.timings.predicted_n/[double]$r.timings.predicted_ms}
-   if($v -gt 0 -and -not [double]::IsNaN($v) -and -not [double]::IsInfinity($v)){$rates+= $v}
-  }catch{return $null}
- }
- if($rates.Count -lt 2){return $null};$sorted=@($rates|Sort-Object);return [math]::Round([double]$sorted[[math]::Floor($sorted.Count/2)],3)
-}
-function Start-Trial($argsList,$log) {
- $quoted=@($argsList|ForEach-Object { $s=[string]$_;if($s -match '[\s"]'){' "'+$s.Replace('"','\"')+'"'}else{$s} })
- Start-Process -FilePath $ServerPath -ArgumentList ($quoted -join " ") -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-}
-if(!(Test-Path $Model -PathType Leaf)){throw "Target model not found: $Model"}
-if(!(Test-Path $ServerPath -PathType Leaf)){throw "llama-server not found: $ServerPath"}
-if($Trials -lt 2 -or $Trials -gt 7){throw "Trials must be 2 through 7."}
-if($Tokens -lt 24 -or $Tokens -gt 128){throw "Tokens must be 24 through 128."}
-$Model=(Resolve-Path $Model).Path;$ServerPath=(Resolve-Path $ServerPath).Path;$targetBytes=(Get-Item $Model).Length
-$base=@("--model",$Model,"--n-gpu-layers",$GpuLayers,"--ctx-size","$Context","--parallel","$Parallel","--batch-size","256","--ubatch-size","128","--fit","on","--fit-ctx","1024","--fit-target","$FitTargetMiB","--host","127.0.0.1","--port","$Port","--slots","--metrics","--moe-cache-fit","--lazy-mode","auto")
-$candidates=@(
- [pscustomobject]@{Name="none baseline";Type="none";Draft="";N=$DraftNMax;Bytes=0},
- [pscustomobject]@{Name="MTP";Type="draft-mtp";Draft="";N=$DraftNMax;Bytes=0},
- [pscustomobject]@{Name="ngram-mod";Type="ngram-mod";Draft="";N=32;Bytes=16MB},
- [pscustomobject]@{Name="ngram-simple";Type="ngram-simple";Draft="";N=32;Bytes=16MB}
-)
-if(-not $CandidateFile){$defaultManifest=Join-Path $PSScriptRoot "speculative-candidates.json";if(Test-Path $defaultManifest -PathType Leaf){$CandidateFile=$defaultManifest}}
-if($CandidateFile){
- if(!(Test-Path $CandidateFile -PathType Leaf)){throw "Candidate manifest not found: $CandidateFile"}
- $cfg=Get-Content -Raw $CandidateFile|ConvertFrom-Json
- foreach($c in @($cfg.candidates)){
-  if($c.type -notin @("draft-simple","draft-eagle3","draft-dflash","draft-dflash2","draft-dspark","draft-lilicorr")){Write-Warning "Skipping unsupported candidate type: $($c.type)";continue}
-  if(!$c.draft_model -or !(Test-Path $c.draft_model -PathType Leaf)){Write-Warning "Skipping $($c.type): compatible draft_model file missing.";continue}
-  $draft=(Resolve-Path $c.draft_model).Path;$bytes=(Get-Item $draft).Length;$n=if($c.n_max){[int]$c.n_max}else{$DraftNMax}
-  $candidates+= [pscustomobject]@{Name="$($c.type): $([IO.Path]::GetFileName($draft))";Type=[string]$c.type;Draft=$draft;N=$n;Bytes=$bytes}
+if(!(Test-Path -LiteralPath $Model -PathType Leaf)){throw "Model file not found: $Model"}
+if(!(Test-Path -LiteralPath $ServerPath -PathType Leaf)){throw "llama-server not found: $ServerPath"}
+$Model=(Resolve-Path $Model).Path;$ServerPath=(Resolve-Path $ServerPath).Path
+$stateRoot=Join-Path $env:LOCALAPPDATA "AMDLocalAI"
+$logRoot=Join-Path $stateRoot ("benchmark-"+(Get-Date -Format "yyyyMMdd-HHmmss"))
+New-Item -ItemType Directory -Force -Path $logRoot|Out-Null
+$help=(& $ServerPath --help 2>&1|Out-String)
+$supportK=$help -match '(?m)--cache-type-k';$supportV=$help -match '(?m)--cache-type-v';$supportFA=$help -match '(?m)--flash-attn'
+$ram=[int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory*1KB
+$modelBytes=(Get-Item -LiteralPath $Model).Length
+if($ram -lt ($modelBytes+2GB)){throw "Benchmark blocked: free RAM is below model size plus a 2 GiB reserve."}
+$roots=@((Join-Path $env:USERPROFILE ".lmstudio\models"),(Join-Path $env:USERPROFILE ".cache\huggingface\hub"),(Join-Path $env:LOCALAPPDATA "Unsloth"),(Join-Path $env:LOCALAPPDATA "AMDLocalAI\drafters"))|Where-Object{Test-Path -LiteralPath $_ -PathType Container}
+$drafts=@()
+foreach($root in $roots){try{$drafts+=@(Get-ChildItem -LiteralPath $root -Filter "*.gguf" -File -Recurse -ErrorAction SilentlyContinue|Where-Object{$_.Name -match '(?i)(dspark|dflash|inkling.*draft|draft.*inkling)'})}catch{}}
+$drafts=@($drafts|Sort-Object FullName -Unique)
+$candidates=New-Object System.Collections.ArrayList
+[void]$candidates.Add([pscustomobject]@{name="No speculation";type="none";draft_model="";n_max=3})
+[void]$candidates.Add([pscustomobject]@{name="n-gram mod";type="ngram-mod";draft_model="";n_max=32})
+[void]$candidates.Add([pscustomobject]@{name="n-gram simple";type="ngram-simple";draft_model="";n_max=32})
+foreach($d in $drafts){
+ $type=$null
+ if($d.Name -match '(?i)dspark'){$type="draft-dspark"}elseif($d.Name -match '(?i)dflash2'){$type="draft-dflash2"}elseif($d.Name -match '(?i)dflash'){$type="draft-dflash"}
+ if($type){
+  $free=[int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory*1KB
+  if($free -lt ($modelBytes+$d.Length+3GB)){Write-Warning "Skipping $($d.Name): insufficient free RAM plus 3 GiB reserve.";continue}
+  [void]$candidates.Add([pscustomobject]@{name="$type - $($d.Name)";type=$type;draft_model=$d.FullName;n_max=3})
  }
 }
-Write-Host "Automatic speculative selection: testing baseline, MTP, n-gram and configured draft candidates." -ForegroundColor Cyan
-Write-Host "VRAM telemetry is not consistent across Windows Vulkan drivers; llama.cpp fit remains enabled."
-$results=@();$best=$null;$logs=Join-Path $env:TEMP ("amd-spec-"+[guid]::NewGuid().ToString("N"));New-Item -ItemType Directory $logs|Out-Null
+# Inkling-2-Mini's native drafter is DSpark, not a conventional MTP head.
+# Do not trial draft-mtp merely because the server advertises that CLI mode.
+$batches=@([pscustomobject]@{batch=128;ubatch=64},[pscustomobject]@{batch=160;ubatch=80},[pscustomobject]@{batch=192;ubatch=96})
+$results=New-Object System.Collections.ArrayList;$gpuFault=$false
+function Stop-Trial($p){if($p -and -not $p.HasExited){try{Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue;$p.WaitForExit()}catch{}}}
+function Measure-Once($port,$key,$prompt){
+ $body=@{prompt=$prompt;n_predict=48;temperature=0;seed=20261220;cache_prompt=$false}|ConvertTo-Json -Compress
+ $r=Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/completion" -Headers @{Authorization="Bearer $key"} -ContentType "application/json" -Body $body -TimeoutSec 240
+ $pt=0.0;$dt=0.0
+ if($r.timings.prompt_per_second){$pt=[double]$r.timings.prompt_per_second}elseif($r.timings.prompt_ms -gt 0 -and $r.timings.prompt_n -gt 0){$pt=1000.0*[double]$r.timings.prompt_n/[double]$r.timings.prompt_ms}
+ if($r.timings.predicted_per_second){$dt=[double]$r.timings.predicted_per_second}elseif($r.timings.predicted_ms -gt 0 -and $r.timings.predicted_n -gt 0){$dt=1000.0*[double]$r.timings.predicted_n/[double]$r.timings.predicted_ms}
+ if($pt -le 0 -or $dt -le 0){throw "No valid prompt/decode timing returned."}
+ return [pscustomobject]@{prefill=$pt;decode=$dt}
+}
+$prompt=("Explain the design of a reliable local inference engine, including memory allocation, speculative decoding, scheduling, and performance measurement. " * 12)
+Write-Host "Safe benchmark: context floor $Context, GPU budget $MaxGpuUsageMiB MiB, starting batch 128/64." -ForegroundColor Cyan
+Write-Host "MTP is skipped for Inkling: its native speculative head is DSpark."
 try{
  foreach($c in $candidates){
-  $free=Get-FreeRam
-  if($c.Bytes -gt 0 -and $free -lt ($targetBytes+$c.Bytes+3GB)){Write-Warning "Skipping $($c.Name): target and draft file sizes plus a 3 GiB system reserve exceed current free RAM.";continue}
-  $argsList=@($base);if($c.Type -ne "none"){$argsList+=@("--spec-type",$c.Type,"--spec-draft-n-max","$($c.N)");if($c.Draft){$argsList+=@("--spec-draft-model",$c.Draft)}}
-  $log=Join-Path $logs (($c.Type -replace '[^a-zA-Z0-9_-]','_')+".log");$p=$null
-  Write-Host "Testing $($c.Name) ..." -ForegroundColor Yellow
-  try{
-   $p=Start-Trial $argsList $log
-   if(!(Wait-Ready $p)){Write-Warning "Rejected: server failed readiness. Log: $log";continue}
-   $rate=Measure-Rate $p
-   if($null -eq $rate){Write-Warning "Rejected: benchmark did not return valid decode timings.";continue}
-   $item=[pscustomobject]@{Mode=$c.Name;Type=$c.Type;Draft=$c.Draft;N=$c.N;TokSec=$rate};$results+= $item
-   Write-Host ("  median decode: {0} tok/s" -f $rate) -ForegroundColor Green
-   if(!$best -or $rate -gt $best.TokSec){$best=$item}
-  }finally{Stop-Child $p;Start-Sleep -Seconds 2}
+  foreach($b in $batches){
+   if($gpuFault){break}
+   $free=[int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory*1KB
+   if($free -lt ($modelBytes+2GB)){Write-Warning "Stopping: system RAM reserve fell below model size + 2 GiB.";break}
+   $a=@("--model",$Model,"--parallel","$Parallel","--batch-size","$($b.batch)","--ubatch-size","$($b.ubatch)","--fit","on","--fit-target","$FitTargetMiB","--fit-ctx","$Context","--host","127.0.0.1","--port","$Port","--slots","--api-key",$ApiKey)
+   if($GpuLayers -eq "0"){$a+=@("--n-gpu-layers","0","--ctx-size","$Context")}elseif($GpuLayers -ne "auto"){$a+=@("--n-gpu-layers",$GpuLayers)}
+   if($supportK -and $supportV -and ($KvCacheType -eq "f16" -or $supportFA)){
+    $a+=@("--cache-type-k",$KvCacheType,"--cache-type-v",$KvCacheType);if($KvCacheType -ne "f16"){$a+=@("--flash-attn","on")}
+   }
+   if($c.type -ne "none"){
+    $a+=@("--spec-type",$c.type,"--spec-draft-n-max","$($c.n_max)")
+    if($c.draft_model){$a+=@("--spec-draft-model",$c.draft_model)}
+    if($c.type -in @("draft-dflash","draft-dflash2")){if($supportFA -and -not ($a -contains "--flash-attn")){$a+=@("--flash-attn","on")};if($help -match '(?m)--jinja'){$a+="--jinja"}}
+   }
+   $tag=("{0}-b{1}-u{2}" -f ($c.type -replace '[^a-zA-Z0-9_-]','_'),$b.batch,$b.ubatch)
+   $log=Join-Path $logRoot "$tag.log";$err="$log.err";$p=$null
+   Write-Host "Testing $($c.name), batch=$($b.batch), ubatch=$($b.ubatch)" -ForegroundColor Yellow
+   try{
+    $quoted=@($a|ForEach-Object{'"'+([string]$_).Replace('"','\"')+'"'})
+    $p=Start-Process -FilePath $ServerPath -ArgumentList ($quoted -join " ") -PassThru -WindowStyle Hidden -WorkingDirectory (Split-Path $ServerPath -Parent) -RedirectStandardOutput $log -RedirectStandardError $err
+    $ready=$false;$until=(Get-Date).AddSeconds(120)
+    while((Get-Date)-lt $until){$p.Refresh();if($p.HasExited){break};try{Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -Headers @{Authorization="Bearer $ApiKey"} -TimeoutSec 2|Out-Null;$ready=$true;break}catch{};Start-Sleep -Milliseconds 500}
+    if(!$ready){throw "Server failed readiness."}
+    $null=Measure-Once $Port $ApiKey $prompt
+    $m1=Measure-Once $Port $ApiKey $prompt;$m2=Measure-Once $Port $ApiKey $prompt
+    $prefill=[math]::Round(($m1.prefill+$m2.prefill)/2,3);$decode=[math]::Round(($m1.decode+$m2.decode)/2,3)
+    [void]$results.Add([pscustomobject]@{name=$c.name;type=$c.type;draft_model=$c.draft_model;n_max=$c.n_max;batch=$b.batch;ubatch=$b.ubatch;prefill_tps=$prefill;decode_tps=$decode})
+    Write-Host ("  prefill {0:N2} tok/s | decode {1:N2} tok/s" -f $prefill,$decode) -ForegroundColor Green
+   }catch{
+    $logText="";foreach($lp in @($log,$err)){if(Test-Path $lp){$logText+=(Get-Content $lp -Raw -ErrorAction SilentlyContinue)}}
+    if($logText -match '(?i)device lost|device fault|VK_ERROR_DEVICE_LOST|ErrorDeviceLost'){$gpuFault=$true;Write-Warning "GPU fault detected; stopping the remaining benchmark to avoid further stress."}
+    else{Write-Warning "Rejected $tag : $($_.Exception.Message)"}
+   }finally{Stop-Trial $p;Start-Sleep -Seconds 3}
+  }
+  if($gpuFault){break}
  }
- if(!$best){throw "No candidate completed a valid benchmark. Logs: $logs"}
- Write-Host "Results (median decode tokens/sec):" -ForegroundColor Cyan
- $results|Sort-Object TokSec -Descending|Format-Table Mode,TokSec -AutoSize
- Write-Host ("Selected {0}: {1} tok/s" -f $best.Mode,$best.TokSec) -ForegroundColor Green
- $final=@($base);if($best.Type -ne "none"){$final+=@("--spec-type",$best.Type,"--spec-draft-n-max","$($best.N)");if($best.Draft){$final+=@("--spec-draft-model",$best.Draft)}}
- Write-Host "Starting selected configuration. Press Ctrl+C to stop."
- & $ServerPath @final;exit $LASTEXITCODE
-}finally{Write-Host "Trial logs retained at: $logs"}
+ if($results.Count -eq 0){throw "No candidate completed a valid inference test. Logs: $logRoot"}
+ $best=$results|Sort-Object -Property @{Expression="decode_tps";Descending=$true},@{Expression="prefill_tps";Descending=$true}|Select-Object -First 1
+ $profile=[pscustomobject]@{version=1;model=$Model;context=$Context;name=$best.name;type=$best.type;draft_model=$best.draft_model;n_max=$best.n_max;batch=$best.batch;ubatch=$best.ubatch;prefill_tps=$best.prefill_tps;decode_tps=$best.decode_tps;gpu_fault_seen=$gpuFault;log_directory=$logRoot;results=@($results)}
+ $profile|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $OutputProfile -Encoding UTF8
+ Write-Host "";Write-Host "Results, sorted by decode speed:" -ForegroundColor Cyan
+ $results|Sort-Object decode_tps -Descending|Format-Table name,batch,ubatch,prefill_tps,decode_tps -AutoSize
+ Write-Host ("Selected {0}: batch={1}/{2}, prefill={3:N2}, decode={4:N2} tok/s" -f $best.name,$best.batch,$best.ubatch,$best.prefill_tps,$best.decode_tps) -ForegroundColor Green
+ Write-Host "Logs: $logRoot"
+ return
+}catch{Write-Error $_;throw}
