@@ -217,6 +217,26 @@ if (-not $Model) {
     }
 }
 if (-not (Test-Path $Model -PathType Leaf)) { throw "Model file not found: $Model" }
+# Inkling files in the standard Unsloth/LM Studio model folders use Unsloth's
+# looped-layer GGUF layout and padded-vocabulary DSpark drafter format. The
+# pinned upstream release is stock mainline: it cannot load that target layout,
+# and it does not contain the open DSpark PR (#32218). Fail before Vulkan starts
+# instead of letting the server report misleading tensor-shape/GPU faults.
+$isInklingTarget = [IO.Path]::GetFileName($Model) -match '(?i)inkling-?2?-?mini|inkling2'
+if ($RuntimeChannel -eq "upstream" -and $isInklingTarget) {
+    throw @"
+Inkling-2-Mini is incompatible with the selected stock upstream runtime.
+Your selected GGUF is in the Unsloth layout; upstream requires a separate
+Mainline_Support target GGUF. Stock upstream also does not include the DSpark
+support branch, so its mainline drafter cannot be used with this runtime.
+
+Use the matching Unsloth runtime and the existing Unsloth model/drafter files:
+  .\run-ai.ps1 -RuntimeChannel unsloth
+
+This exits before starting llama-server or initializing Vulkan. Your model
+files are not modified. The default runtime is already 'unsloth'.
+"@
+}
 if ($Context -lt 512 -or $Parallel -lt 1) { throw "Context must be >= 512 and Parallel must be >= 1." }
 $preflight = Join-Path $PSScriptRoot "preflight-model.py"
 $preflightArgs = @($preflight, (Resolve-Path $Model).Path, "--requested-context", "$Context", "--json")
