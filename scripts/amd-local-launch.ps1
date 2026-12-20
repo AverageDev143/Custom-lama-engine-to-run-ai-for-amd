@@ -944,7 +944,7 @@ while ($true) {
         Write-Host "    Decode " -NoNewline -ForegroundColor DarkGray
         if ($null -ne $generationTps) { Write-Host ("{0:N1} tok/s" -f $generationTps) -ForegroundColor Green }
         else { Write-Host "n/a" -ForegroundColor DarkGray }
-        Write-Host ("  {0} prompt · {1} generated · {2:N1}s" -f $promptTokens,$generatedTokens,$watch.Elapsed.TotalSeconds) -ForegroundColor DarkGray
+        Write-Host ("  {0} prompt | {1} generated | {2:N1}s" -f $promptTokens,$generatedTokens,$watch.Elapsed.TotalSeconds) -ForegroundColor DarkGray
         $messages.Add(@{ role="assistant"; content=$answer })
     } catch {
         Write-Warning "Chat request failed: $_"
