@@ -2,7 +2,7 @@
 param(
     [Parameter(Position=0)][string]$Model,
     [string]$ServerPath,
-    [ValidateSet("unsloth","upstream")][string]$RuntimeChannel = "unsloth",
+    [ValidateSet("upstream")][string]$RuntimeChannel = "upstream",
     [ValidateRange(1024,262144)][int]$Context = 40960,
     [int]$Parallel = 1,
     [int]$Port = 9931,
@@ -235,18 +235,19 @@ if (-not (Test-Path $Model -PathType Leaf)) { throw "Model file not found: $Mode
 # and it does not contain the open DSpark PR (#32218). Fail before Vulkan starts
 # instead of letting the server report misleading tensor-shape/GPU faults.
 $isInklingTarget = [IO.Path]::GetFileName($Model) -match '(?i)inkling-?2?-?mini|inkling2'
-if ($RuntimeChannel -eq "upstream" -and $isInklingTarget) {
+if ($isInklingTarget) {
     throw @"
 Inkling-2-Mini is incompatible with the selected stock upstream runtime.
 Your selected GGUF is in the Unsloth layout; upstream requires a separate
 Mainline_Support target GGUF. Stock upstream also does not include the DSpark
 support branch, so its mainline drafter cannot be used with this runtime.
 
-Use the matching Unsloth runtime and the existing Unsloth model/drafter files:
-  .\run-ai.ps1 -RuntimeChannel unsloth
+This project now uses only the official upstream llama.cpp runtime. This
+model file uses a fork-specific GGUF layout and cannot be loaded by stock
+upstream. Use a mainline-compatible Inkling GGUF before testing it here.
 
 This exits before starting llama-server or initializing Vulkan. Your model
-files are not modified. The default runtime is already 'unsloth'.
+files are not modified.
 "@
 }
 if ($Context -lt 512 -or $Parallel -lt 1) { throw "Context must be >= 512 and Parallel must be >= 1." }
@@ -306,7 +307,7 @@ $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $computer = Get-CimInstance Win32_ComputerSystem
 $ramGiB = [math]::Round($computer.TotalPhysicalMemory / 1GB, 1)
 Write-Host ""
-Write-Host ("AMD Local Engine - protected launch ({0} runtime)" -f $RuntimeChannel) -ForegroundColor Cyan
+Write-Host ("AMD Local Engine - protected launch (official llama.cpp {0})" -f $RuntimeChannel) -ForegroundColor Cyan
 Write-Host ("CPU: {0}" -f $cpu.Name)
 Write-Host ("RAM: {0} GiB total; {1} GiB currently free" -f $ramGiB, [math]::Round($os.FreePhysicalMemory / 1MB, 1))
 Write-Host "GPU inventory:"
