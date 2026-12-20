@@ -31,21 +31,66 @@ if (-not $Model) {
     $jsonText = (& $pythonCommand.Exe @pythonArgs $scanner --format gguf --json) -join [Environment]::NewLine
     if ($LASTEXITCODE -ne 0) { throw "Local model discovery failed." }
     $models = @(ConvertFrom-Json -InputObject $jsonText)
-    # Windows PowerShell can preserve a JSON top-level array as one nested
-    # array object. Flatten it so each menu entry is a single model record.
-    while ($models.Count -eq 1 -and $models[0] -is [array]) {
-        $models = @($models[0])
-    }
+    while ($models.Count -eq 1 -and $models[0] -is [array]) { $models = @($models[0]) }
     if ($models.Count -eq 0) { throw "No GGUF models found. Use -Model or set LOCAL_AI_MODEL_PATHS." }
-    Write-Host "Discovered GGUF models:" -ForegroundColor Cyan
-    for ($i=0; $i -lt $models.Count; $i++) {
-        Write-Host ("[{0}] {1} | {2} GiB | {3}" -f ($i+1),$models[$i].name,$models[$i].size_gib,$models[$i].source)
-        Write-Host ("    {0}" -f $models[$i].display_path)
+
+    # Keep the menu compact: show names and sizes first; reveal full paths only
+    # for the selected item. Search and paging operate on the discovered list.
+    $models = @($models | Sort-Object -Property source,name,path)
+    $filtered = @($models)
+    $pageSize = 12
+    $page = 0
+    while ($true) {
+        $pageCount = [math]::Max(1,[math]::Ceiling($filtered.Count / $pageSize))
+        if ($page -ge $pageCount) { $page = $pageCount - 1 }
+        $first = $page * $pageSize
+        $last = [math]::Min($first + $pageSize - 1,$filtered.Count - 1)
+        Write-Host ""
+        Write-Host "LOCAL GGUF MODELS" -ForegroundColor Cyan
+        Write-Host ("Showing {0}-{1} of {2} | Page {3}/{4}" -f ($(if($filtered.Count){$first+1}else{0}),$(if($filtered.Count){$last+1}else{0}),$filtered.Count,$page+1,$pageCount)) -ForegroundColor DarkGray
+        if ($filtered.Count -eq 0) {
+            Write-Host "No models match that search." -ForegroundColor Yellow
+        } else {
+            Write-Host (" {0,-4} {1,-42} {2,9}  {3}" -f "No.","MODEL","SIZE","SOURCE") -ForegroundColor DarkGray
+            for ($i=$first; $i -le $last; $i++) {
+                $item = $filtered[$i]
+                $modelName = [string]$item.name
+                if ($modelName.Length -gt 40) { $modelName = $modelName.Substring(0,37) + "..." }
+                $size = "{0:N2} GiB" -f [double]$item.size_gib
+                $source = [string]$item.source
+                if ($source.Length -gt 20) { $source = $source.Substring(0,17) + "..." }
+                Write-Host (" {0,-4} {1,-42} {2,9}  {3}" -f ($i+1),$modelName,$size,$source)
+            }
+        }
+        Write-Host ""
+        Write-Host "Enter number to select | text to search | / to clear | n/p page | q quit" -ForegroundColor Gray
+        $choice = (Read-Host "Model").Trim()
+        if ($choice -match '^(q|quit)$') { throw "Model selection cancelled." }
+        if ($choice -eq "/") { $filtered = @($models); $page = 0; continue }
+        if ($choice -match '^(n|next)$') { if ($page + 1 -lt $pageCount) { $page++ }; continue }
+        if ($choice -match '^(p|prev|previous)$') { if ($page -gt 0) { $page-- }; continue }
+        $index = 0
+        if ([int]::TryParse($choice,[ref]$index)) {
+            if ($index -lt 1 -or $index -gt $filtered.Count) {
+                Write-Host "Enter a number shown in the list." -ForegroundColor Yellow
+                continue
+            }
+            $selected = $filtered[$index-1]
+            Write-Host ""
+            Write-Host ("Selected: {0}" -f $selected.name) -ForegroundColor Green
+            Write-Host ("Path: {0}" -f $selected.display_path) -ForegroundColor DarkGray
+            $Model = $selected.path
+            break
+        }
+        if ([string]::IsNullOrWhiteSpace($choice)) { continue }
+        $needle = $choice.TrimStart('/').ToLowerInvariant()
+        $filtered = @($models | Where-Object {
+            $_.name.ToLowerInvariant().Contains($needle) -or
+            $_.source.ToLowerInvariant().Contains($needle) -or
+            $_.display_path.ToLowerInvariant().Contains($needle)
+        })
+        $page = 0
     }
-    $choice = Read-Host "Select model number"
-    $index = 0
-    if (-not [int]::TryParse($choice,[ref]$index) -or $index -lt 1 -or $index -gt $models.Count) { throw "Invalid model selection." }
-    $Model = $models[$index-1].path
 }
 if (-not (Test-Path $Model -PathType Leaf)) { throw "Model file not found: $Model" }
 if ($Context -lt 512 -or $Parallel -lt 1) { throw "Context must be >= 512 and Parallel must be >= 1." }
