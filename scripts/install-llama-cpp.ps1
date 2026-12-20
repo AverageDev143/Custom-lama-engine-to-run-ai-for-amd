@@ -45,7 +45,14 @@ if (-not $asset) {
     throw "No compatible Windows x64 $Backend archive found in the 100 most recent llama.cpp releases. Windows asset names seen: $diagnostic"
 }
 
-$releaseTag = [string]$selectedRelease.tag_name
+# Derive the build tag from the matched asset when possible; this avoids PowerShell
+# array unrolling of tag_name when the API response contains multiple releases.
+$releaseTag = [string]$asset.name
+if ($releaseTag -match '^llama-(b[0-9]+)-') {
+    $releaseTag = $Matches[1]
+} else {
+    $releaseTag = [string](@($selectedRelease)[0].tag_name)
+}
 $installDir = Join-Path $runtimeRoot $releaseTag
 $existing = Get-ChildItem -Path $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($existing) {
@@ -55,7 +62,9 @@ if ($existing) {
 }
 
 $tempZip = Join-Path $env:TEMP ("amd-local-llama-" + [guid]::NewGuid().ToString("N") + ".zip")
-$tempDir = Join-Path $runtimeRoot (".install-" + [guid]::NewGuid().ToString("N"))
+# Extract from a short TEMP path to avoid legacy MAX_PATH failures caused by
+# deeply nested project checkout paths.
+$tempDir = Join-Path $env:TEMP ("alrt-" + [guid]::NewGuid().ToString("N"))
 try {
     Write-Host ("Downloading {0} from {1} ({2:N1} MB)..." -f $asset.name,$releaseTag,($asset.size / 1MB)) -ForegroundColor Cyan
     Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tempZip -Headers @{ "User-Agent" = "AMD-Local-AI-Engine" } -UseBasicParsing
