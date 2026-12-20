@@ -707,6 +707,25 @@ while ($true) {
         try { Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3 | Out-Null; Write-Host "API healthy at $baseUrl" -ForegroundColor Green }
         catch { Write-Warning "API health check failed: $_" }
         continue
+    } elseif ($command -eq "/benchmark") {
+        Write-Host "Benchmarking this model. The current server will be stopped while isolated trials run." -ForegroundColor Cyan
+        if ($serverProcess -and -not $serverProcess.HasExited) {
+            Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
+            Wait-Process -Id $serverProcess.Id -Timeout 15 -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+        $benchmarkScript = Join-Path $PSScriptRoot "auto-spec.ps1"
+        $profilePath = Join-Path $stateRoot "benchmark-selected.json"
+        if (Test-Path -LiteralPath $profilePath) { Remove-Item -LiteralPath $profilePath -Force }
+        & $benchmarkScript -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port ($Port + 1) -FitTargetMiB $FitTargetMiB -GpuLayers $GpuLayers -ApiKey $ApiKey -KvCacheType $KvCacheType -MaxGpuUsageMiB $MaxGpuUsageMiB -OutputProfile $profilePath -BenchmarkOnly
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $profilePath)) {
+            throw "Benchmark did not produce a safe selected profile. Review the benchmark logs under $stateRoot."
+        }
+        $selected = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
+        Write-Host ("Selected {0}: batch={1}, ubatch={2}, decode={3:N2} tok/s, prefill={4:N2} tok/s" -f $selected.name,$selected.batch,$selected.ubatch,$selected.decode_tps,$selected.prefill_tps) -ForegroundColor Green
+        Write-Host "Restarting chat with the selected profile..." -ForegroundColor Cyan
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType
+        return
     }
     $messages.Add(@{ role="user"; content=$prompt })
     $request = @{ model=$modelId; messages=@($messages.ToArray()); temperature=0.7; stream=$false } | ConvertTo-Json -Depth 20
