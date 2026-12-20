@@ -312,16 +312,16 @@ if ($GpuLayers -eq "0" -and $Context -gt $preflightResult.recommended_context) {
     Write-Warning "CPU mode: reducing context from $Context to $($preflightResult.recommended_context) to protect system RAM."
     $Context = [int]$preflightResult.recommended_context
 }
-# Inkling-2-Mini uses a three-pass looped-layer graph. Recent upstream
-# reports show a sharp Vulkan compute-buffer jump at ubatch 29+ for this
-# architecture; keep its micro-batch at 28 and batch at 128. Other models
-# retain the higher-throughput defaults.
+# Inkling-2-Mini's oversized looped-graph compute-buffer issue was fixed
+# upstream by scheduler change #33256 (first release b13145). This project
+# pins newer runtimes, so the old ubatch=28 workaround is no longer needed and
+# severely throttles prompt prefill. Use a full-size micro-batch instead.
 $batchSize = 512
 $ubatchSize = 256
 if ([IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
-    $batchSize = 128
-    $ubatchSize = 28
-    Write-Host "Inkling-2-Mini profile: batch=128, ubatch=28 (Vulkan looped-graph memory workaround)." -ForegroundColor Yellow
+    $batchSize = 512
+    $ubatchSize = 512
+    Write-Host "Inkling-2-Mini profile: batch=512, ubatch=512 (post-#33256 scheduler fix)." -ForegroundColor Green
 }
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
@@ -421,7 +421,7 @@ try {
     if (-not $NoMetrics) { Write-Host "Metrics: $baseUrl/metrics" }
     Write-Host "OpenAI API: $baseUrl/v1/chat/completions"
     Write-Host "Models:     $baseUrl/v1/models"
-    Write-Host ("Safety: context={0}, batch=512, ubatch=256, GPU cap={1} MiB, fit reserve={2} MiB, parallel={3}" -f $(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$MaxGpuUsageMiB,$FitTargetMiB,$Parallel)
+    Write-Host ("Safety: context={0}, batch={1}, ubatch={2}, GPU cap={3} MiB, fit reserve={4} MiB, parallel={5}" -f $(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$batchSize,$ubatchSize,$MaxGpuUsageMiB,$FitTargetMiB,$Parallel)
     $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\"') + '"' })
     if ($GpuLayers -eq "0") {
         Write-Host ("Starting CPU server with context {0:N0}." -f $Context) -ForegroundColor Cyan
