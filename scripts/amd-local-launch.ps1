@@ -741,8 +741,14 @@ while ($true) {
         }
         Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         $recoveryScript = Join-Path $PSScriptRoot "recover-vulkan.ps1"
-        & $recoveryScript
-        if (-not $?) {
+        $recoverySucceeded = $false
+        try {
+            & $recoveryScript
+            $recoverySucceeded = ($? -and $LASTEXITCODE -eq 0)
+        } catch {
+            Write-Warning "GPU recovery failed: $($_.Exception.Message)"
+        }
+        if (-not $recoverySucceeded) {
             Write-Warning "GPU recovery did not complete. Windows was not rebooted."
             continue
         }
