@@ -2,12 +2,13 @@
 param(
     [Parameter(Position=0)][string]$Model,
     [string]$ServerPath,
-    [int]$Context = 8192,
+    [int]$Context = 65536,
     [int]$Parallel = 1,
     [int]$Port = 9931,
     [string]$ApiKey = "local-engine",
     [switch]$NoTerminalChat,
     [int]$FitTargetMiB = 1024,
+    [ValidateRange(1024,65536)][int]$MaxGpuUsageMiB = 7168,
     [ValidatePattern('^(auto|[0-9]+)$')][string]$GpuLayers = "auto",
     [ValidateSet("none","auto","draft-mtp","draft-simple","draft-eagle3","draft-dflash","draft-dflash2","draft-dspark","draft-lilicorr","ngram-cache","ngram-simple","ngram-map-k","ngram-map-k4v","ngram-mod")][string]$SpecType = "none",
     [ValidateRange(1,64)][int]$SpecDraftNMax = 3,
@@ -215,6 +216,29 @@ if ($GpuLayers -eq "auto") {
         Write-Warning "No Vulkan device reported by this llama-server build. Keeping CPU inference."
     }
 }
+if ($GpuLayers -ne "0") {
+    # Vulkan heap sizes may include driver-managed shared memory. Keep a strict
+    # allocation ceiling by reserving the difference between reported heap size
+    # and the configured budget from llama.cpp's memory fitter.
+    $vulkanHeapMatch = [regex]::Match($deviceText,'(?im)^\s*Vulkan[0-9]*:.*?\((\d+)\s+MiB,\s*(\d+)\s+MiB free\)')
+    if (-not $vulkanHeapMatch.Success) {
+        Write-Warning "Vulkan memory telemetry unavailable; disabling GPU offload because the GPU cap cannot be enforced."
+        $GpuLayers = "0"
+    } else {
+        $reportedTotalMiB = [int]$vulkanHeapMatch.Groups[1].Value
+        $reportedFreeMiB = [int]$vulkanHeapMatch.Groups[2].Value
+        $requiredReserveMiB = [math]::Max(1024,($reportedTotalMiB - $MaxGpuUsageMiB))
+        $FitTargetMiB = [math]::Max($FitTargetMiB,$requiredReserveMiB)
+        $estimatedUsedMiB = [math]::Max(0,($reportedTotalMiB - $reportedFreeMiB))
+        $estimatedAdditionalMiB = [math]::Max(0,($reportedFreeMiB - $FitTargetMiB))
+        Write-Host ("Vulkan memory: {0:N0} MiB total; {1:N0} MiB free; {2:N0} MiB estimated in use." -f $reportedTotalMiB,$reportedFreeMiB,$estimatedUsedMiB) -ForegroundColor DarkGray
+        Write-Host ("GPU budget: {0:N0} MiB maximum; fit reserve: {1:N0} MiB." -f $MaxGpuUsageMiB,$FitTargetMiB) -ForegroundColor Green
+        if ($estimatedAdditionalMiB -le 0) {
+            Write-Warning "No safe GPU allocation headroom remains under the configured budget; switching to CPU."
+            $GpuLayers = "0"
+        }
+    }
+}
 if ($GpuLayers -eq "0" -and $Context -gt $preflightResult.recommended_context) {
     Write-Warning "CPU mode: reducing context from $Context to $($preflightResult.recommended_context) to protect system RAM."
     $Context = [int]$preflightResult.recommended_context
@@ -224,7 +248,7 @@ $argsList = @(
     "--n-gpu-layers",$GpuLayers,
     "--ctx-size","$Context",
     "--parallel","$Parallel",
-    "--batch-size","256",
+    "--batch-size","512",
     "--ubatch-size","128",
     "--fit","on",
     "--fit-ctx","$Context",
@@ -310,27 +334,46 @@ try {
     if (-not $NoMetrics) { Write-Host "Metrics: $baseUrl/metrics" }
     Write-Host "OpenAI API: $baseUrl/v1/chat/completions"
     Write-Host "Models:     $baseUrl/v1/models"
-    Write-Host ("Safety: context={0}, batch=256, ubatch=128, fit margin={1} MiB, parallel={2}" -f $Context,$FitTargetMiB,$Parallel)
-    $serverProcess = Start-Process -FilePath $ServerPath -ArgumentList ($quotedArgs -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
-    Set-Content -LiteralPath $pidFile -Value $serverProcess.Id -Encoding ASCII
+    Write-Host ("Safety: context={0}, batch=512, ubatch=128, GPU cap={1} MiB, fit reserve={2} MiB, parallel={3}" -f $Context,$MaxGpuUsageMiB,$FitTargetMiB,$Parallel)
+    $contextTrials = New-Object 'System.Collections.Generic.List[int]'
+    $trialContext = $Context
+    while ($trialContext -ge 1024) {
+        if (-not $contextTrials.Contains($trialContext)) { $contextTrials.Add($trialContext) }
+        if ($trialContext -eq 1024) { break }
+        $trialContext = [math]::Max(1024,[int][math]::Floor($trialContext / 2))
+    }
     $ready = $false
-    for ($attempt=0; $attempt -lt 90; $attempt++) {
-        Start-Sleep -Seconds 1
-        if ($serverProcess.HasExited) { break }
-        try {
-            Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop | Out-Null
-            $ready = $true
-            break
-        } catch {}
+    foreach ($trialContext in $contextTrials) {
+        $Context = $trialContext
+        $ctxIndex = [array]::IndexOf($argsList,"--ctx-size")
+        if ($ctxIndex -ge 0) { $argsList[$ctxIndex + 1] = "$Context" }
+        $fitCtxIndex = [array]::IndexOf($argsList,"--fit-ctx")
+        if ($fitCtxIndex -ge 0) { $argsList[$fitCtxIndex + 1] = "$Context" }
+        $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\"') + '"' })
+        Write-Host ("Trying context: {0:N0} tokens" -f $Context) -ForegroundColor Cyan
+        $serverProcess = Start-Process -FilePath $ServerPath -ArgumentList ($quotedArgs -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+        Set-Content -LiteralPath $pidFile -Value $serverProcess.Id -Encoding ASCII
+        for ($healthAttempt=0; $healthAttempt -lt 90; $healthAttempt++) {
+            Start-Sleep -Seconds 1
+            if ($serverProcess.HasExited) { break }
+            try {
+                Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop | Out-Null
+                $ready = $true
+                break
+            } catch {}
+        }
+        if ($ready) { break }
+        if (-not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+        if ($Context -gt 1024) { Write-Warning ("Context {0:N0} did not initialize; retrying smaller." -f $Context) }
     }
     if (-not $ready) {
-        if (-not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue }
-        Write-Host "llama-server did not become healthy. Recent server output:" -ForegroundColor Red
+        Write-Host "llama-server did not become healthy at any attempted context size. Recent server output:" -ForegroundColor Red
         if (Test-Path $stderrLog) { Get-Content $stderrLog -Tail 60 }
         if (Test-Path $stdoutLog) { Get-Content $stdoutLog -Tail 30 }
         throw "Local API startup failed. Logs: $stderrLog"
     }
-    Write-Host "Server is healthy. PID: $($serverProcess.Id)" -ForegroundColor Green
+    Write-Host ("Server is healthy. PID: {0}; context: {1:N0}" -f $serverProcess.Id,$Context) -ForegroundColor Green
 }
 if ($NoTerminalChat) {
     Write-Host "API is running in the background. Stop it with .\scripts\stop-ai.ps1"
