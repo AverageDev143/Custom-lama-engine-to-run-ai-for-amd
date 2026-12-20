@@ -23,6 +23,53 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+# Stop stale servers from this project before discovering or loading a model.
+# Deliberately leave LM Studio and unrelated llama.cpp processes untouched.
+$stateRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI"
+New-Item -ItemType Directory -Force -Path $stateRoot | Out-Null
+$pidFile = Join-Path $stateRoot "server.pid"
+$ownedRuntimeRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp"))
+$ownedBuildRoots = @(
+    [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\build")),
+    [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release"))
+)
+$staleIds = New-Object 'System.Collections.Generic.HashSet[int]'
+if (Test-Path -LiteralPath $pidFile) {
+    $oldId = 0
+    if ([int]::TryParse((Get-Content -LiteralPath $pidFile -Raw).Trim(),[ref]$oldId) -and $oldId -gt 0) {
+        try {
+            $oldProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $oldId" -ErrorAction Stop
+            if ($oldProcess -and $oldProcess.Name -ieq "llama-server.exe" -and
+                $oldProcess.CommandLine -match '(?i)--host\s+127\.0\.0\.1' -and
+                $oldProcess.CommandLine -match '(?i)--model\s+') {
+                [void]$staleIds.Add($oldId)
+            }
+        } catch {}
+    }
+}
+try {
+    Get-CimInstance Win32_Process -Filter "Name = 'llama-server.exe'" -ErrorAction Stop | ForEach-Object {
+        $exe = [string]$_.ExecutablePath
+        if ([string]::IsNullOrWhiteSpace($exe)) { return }
+        $fullExe = [IO.Path]::GetFullPath($exe)
+        $isProjectRuntime = $fullExe.StartsWith($ownedRuntimeRoot,[StringComparison]::OrdinalIgnoreCase)
+        $isProjectBuild = $false
+        foreach ($root in $ownedBuildRoots) {
+            if ($fullExe.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) { $isProjectBuild = $true; break }
+        }
+        if ($isProjectRuntime -or $isProjectBuild) { [void]$staleIds.Add([int]$_.ProcessId) }
+    }
+} catch {
+    Write-Warning "Could not enumerate old llama-server processes: $($_.Exception.Message)"
+}
+foreach ($oldId in $staleIds) {
+    try {
+        Stop-Process -Id $oldId -Force -ErrorAction Stop
+        Write-Host "Stopped previous AMD Local AI server (PID $oldId)." -ForegroundColor DarkYellow
+    } catch {}
+}
+if (Test-Path -LiteralPath $pidFile) { Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue }
+
 # Keep the server in a Windows Job Object configured with KILL_ON_JOB_CLOSE.
 # Windows closes this PowerShell process's job handle when its terminal tab is
 # closed or the launcher exits, which makes the OS terminate the server too.
@@ -412,10 +459,14 @@ $pidFile = Join-Path $stateRoot "server.pid"
 $baseUrl = "http://127.0.0.1:$Port"
 $healthUrl = "$baseUrl/health"
 
+$portOccupied = $false
 try {
     Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop | Out-Null
-    Write-Warning "A server is already responding on port $Port. Reusing it; verify it is your intended local model server."
-} catch {
+    $portOccupied = $true
+} catch {}
+if ($portOccupied) {
+    throw "Port $Port is still serving an API after old AMD Local AI processes were cleaned up. Another application owns it; choose another -Port. No external process was stopped."
+} else {
     $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\"') + '"' })
     Write-Host "Starting local API at $baseUrl" -ForegroundColor Green
     if (-not $NoMetrics) { Write-Host "Metrics: $baseUrl/metrics" }
@@ -492,9 +543,10 @@ while ($true) {
     if ([string]::IsNullOrWhiteSpace($prompt)) { continue }
     $command = $prompt.Trim().ToLowerInvariant()
     if ($command -eq "/exit" -or $command -eq "/quit") {
-        Write-Host "Chat closed. The API server remains running; use .\scripts\stop-ai.ps1 to stop it." -ForegroundColor DarkGray
+        Write-Host "Chat closed. Stopping the API server." -ForegroundColor DarkGray
         if ($serverProcess -and -not $serverProcess.HasExited) {
             Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         }
         $global:LASTEXITCODE = 0
         return
