@@ -37,37 +37,34 @@ $releases = @(Invoke-RestMethod -Uri $api -Headers $headers)
 $chosen = $null
 $chosenAsset = $null
 $chosenHash = $null
-$requestedKinds = if ($Backend -eq "cpu") { @("windows-cpu") } else { @("windows-vulkan","windows-cpu") }
 
+# Unsloth publishes Windows assets directly. Use the SHA-256 digest supplied
+# for each asset by GitHub's release API instead of assuming a separate manifest.
+$assetSuffixes = if ($Backend -eq "cpu") {
+    @("windows-x64-cpu.zip")
+} else {
+    @("windows-x64-vulkan.zip","windows-x64-cpu.zip")
+}
 foreach ($release in $releases) {
     if ($release.draft -or $release.prerelease) { continue }
-    $assetMap = @{}
-    foreach ($a in $release.assets) { $assetMap[[string]$a.name] = $a }
-    $manifestAsset = $assetMap["llama-prebuilt-manifest.json"]
-    $checksumsAsset = $assetMap["llama-prebuilt-sha256.json"]
-    if (-not $manifestAsset -or -not $checksumsAsset) { continue }
-    try {
-        $manifest = Invoke-RestMethod -Uri $manifestAsset.browser_download_url -Headers @{ "User-Agent" = "AMD-Local-AI-Engine" }
-        $checksums = Invoke-RestMethod -Uri $checksumsAsset.browser_download_url -Headers @{ "User-Agent" = "AMD-Local-AI-Engine" }
-    } catch { continue }
-    foreach ($kind in $requestedKinds) {
-        $artifact = @($manifest.artifacts | Where-Object { $_.install_kind -eq $kind -and $assetMap.ContainsKey([string]$_.asset_name) } | Select-Object -First 1)
-        if ($artifact.Count -eq 0) { continue }
-        $assetName = [string]$artifact[0].asset_name
-        $hashProperty = $checksums.artifacts.PSObject.Properties[$assetName]
-        if (-not $hashProperty) { continue }
-        $hashEntry = $hashProperty.Value
-        if (-not $hashEntry -or [string]$hashEntry.sha256 -notmatch '^[0-9a-fA-F]{64}$') { continue }
+    foreach ($suffix in $assetSuffixes) {
+        $asset = @($release.assets | Where-Object {
+            ([string]$_.name).EndsWith($suffix,[StringComparison]::OrdinalIgnoreCase) -and
+            ([string]$_.name).StartsWith("app-")
+        } | Select-Object -First 1)
+        if ($asset.Count -eq 0) { continue }
+        $digest = [string]$asset[0].digest
+        if ($digest -notmatch '^sha256:([0-9a-fA-F]{64})$') { continue }
         $chosen = $release
-        $chosenAsset = $assetMap[$assetName]
-        $chosenHash = [string]$hashEntry.sha256
+        $chosenAsset = $asset[0]
+        $chosenHash = $Matches[1].ToLowerInvariant()
         break
     }
     if ($chosen) { break }
 }
 
 if (-not $chosen) {
-    throw "No published Unsloth Windows x64 $Backend prebuilt with a manifest-approved SHA-256 was found in the 30 most recent stable releases."
+    throw "No Unsloth Windows x64 $Backend prebuilt with a GitHub-published SHA-256 asset digest was found in the 30 most recent stable releases. No files were installed."
 }
 $tag = [string]$chosen.tag_name
 $installDir = Join-Path $runtimeRoot $tag
@@ -91,7 +88,7 @@ try {
     if ($chosenAsset.digest -and $chosenAsset.digest -match '^sha256:([0-9a-fA-F]{64})$' -and $actualHash -ne $Matches[1].ToLowerInvariant()) {
         throw "GitHub's release digest disagrees with the Unsloth manifest digest."
     }
-    Write-Host "Unsloth manifest SHA-256 verified." -ForegroundColor Green
+    Write-Host "GitHub release asset SHA-256 verified." -ForegroundColor Green
     New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
     Expand-Archive -LiteralPath $tempZip -DestinationPath $tempDir -Force
     $server = Get-ChildItem -LiteralPath $tempDir -Filter "llama-server.exe" -File -Recurse | Select-Object -First 1
