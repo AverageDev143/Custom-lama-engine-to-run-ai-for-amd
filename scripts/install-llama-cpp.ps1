@@ -1,9 +1,10 @@
-# Installs a private llama.cpp runtime under this project; never touches global PATH or other AI apps.
+# Installs a private llama.cpp runtime in the per-user cache; never touches global PATH or other AI apps.
 [CmdletBinding()]
 param([ValidateSet("auto","vulkan","cpu")][string]$Backend = "auto")
 $ErrorActionPreference = "Stop"
 
-$runtimeRoot = Join-Path (Split-Path $PSScriptRoot -Parent) ".runtime\llama.cpp"
+$runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp"
+$legacyRoot = Join-Path (Split-Path $PSScriptRoot -Parent) ".runtime\llama.cpp"
 New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
 $headers = @{ "User-Agent" = "AMD-Local-AI-Engine"; "Accept" = "application/vnd.github+json" }
 
@@ -55,6 +56,16 @@ if ($releaseTag -match '^llama-(b[0-9]+)-') {
 }
 $installDir = Join-Path $runtimeRoot $releaseTag
 $existing = Get-ChildItem -Path $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+# One-time migration from older project-local ZIP installs.
+if (-not $existing -and (Test-Path $legacyRoot)) {
+    $legacyServer = Get-ChildItem -Path $legacyRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like "*\\$releaseTag\\*" } | Select-Object -First 1
+    if ($legacyServer) {
+        New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+        Copy-Item -Path (Join-Path $legacyServer.Directory.FullName "*") -Destination $installDir -Recurse -Force
+        $existing = Get-ChildItem -Path $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($existing) { Write-Host "Migrated existing llama.cpp into the persistent user cache." -ForegroundColor Green }
+    }
+}
 if ($existing) {
     Write-Host ("Using project-local llama.cpp {0}" -f $releaseTag) -ForegroundColor Green
     Write-Output $existing.FullName
