@@ -32,6 +32,11 @@ The default launcher uses the pinned Unsloth runtime. To compare against the off
 
 On first use, the launcher downloads upstream `b13526` into a separate `%LOCALAPPDATA%\\AMDLocalAI\\llama.cpp\\upstream\\` folder and verifies the published SHA-256 before extraction. It then opens the usual model picker. This is a diagnostic build, not a guarantee of compatibility or a new default. If it fails, the default Unsloth runtime and `-CpuOnly` fallback remain available.
 
+
+### Inkling-2-Mini Vulkan micro-batch profile
+
+The launcher automatically detects Inkling-2-Mini model filenames and uses batch 128 / micro-batch 28. This is intentional: llama.cpp issue #32910 documents a large compute-buffer allocation jump for the looped Inkling architecture at micro-batch 29 and above on Vulkan, including a report using the same ISTA-DASLab GSQ-RCO Q2_K_XL model family. Keep this conservative profile unless a later runtime contains the scheduler fix and is separately benchmarked. Other models retain batch 512 / micro-batch 256.
+
 ## Automatic speculative selection
 
 ~~~powershell
