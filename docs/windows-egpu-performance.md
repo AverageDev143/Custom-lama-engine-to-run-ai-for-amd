@@ -27,7 +27,7 @@ For a CPU-only control, use `-GpuLayers 0` or `-CpuOnly`.
 The default launcher uses the pinned Unsloth runtime. To compare against the official upstream llama.cpp Windows Vulkan build without replacing that runtime, run:
 
 ~~~powershell
-.\\run-ai.ps1 -RuntimeChannel upstream
+.\run-ai.ps1 -RuntimeChannel upstream
 ~~~
 
 On first use, the launcher downloads upstream `b13526` into a separate `%LOCALAPPDATA%\\AMDLocalAI\\llama.cpp\\upstream\\` folder and verifies the published SHA-256 before extraction. It then opens the usual model picker. This is a diagnostic build, not a guarantee of compatibility or a new default. If it fails, the default Unsloth runtime and `-CpuOnly` fallback remain available.
