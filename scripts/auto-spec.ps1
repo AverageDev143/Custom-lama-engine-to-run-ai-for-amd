@@ -78,6 +78,7 @@ try{
    if($supportK -and $supportV){$a+=@("--cache-type-k",$KvCacheType,"--cache-type-v",$KvCacheType)}
    if($c.type -ne "none"){
     $a+=@("--spec-type",$c.type,"--spec-draft-n-max","$($c.n_max)")
+    if($c.type -eq "draft-dspark" -and $help -match '(?m)--spec-draft-sampling'){$a+=@("--spec-draft-sampling","probabilistic")}
     if($c.draft_model){$a+=@("--spec-draft-model",$c.draft_model)}
     if($c.type -in @("draft-dflash","draft-dflash2","draft-dspark")){if($supportFA -and -not ($a -contains "--flash-attn")){$a+=@("--flash-attn","on")};if($help -match '(?m)--jinja'){$a+="--jinja"}}
    }
