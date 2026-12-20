@@ -247,7 +247,7 @@ $argsList = @(
     "--model",(Resolve-Path $Model).Path,
     "--parallel","$Parallel",
     "--batch-size","512",
-    "--ubatch-size","128",
+    "--ubatch-size","256",
     "--fit","on",
     "--fit-target","$FitTargetMiB",
     "--host","127.0.0.1",
