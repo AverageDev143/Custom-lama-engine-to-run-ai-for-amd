@@ -18,7 +18,7 @@ $help=(& $ServerPath --help 2>&1|Out-String)
 $supportK=$help -match '(?m)--cache-type-k';$supportV=$help -match '(?m)--cache-type-v';$supportFA=$help -match '(?m)--flash-attn'
 $ram=[int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory*1KB
 $modelBytes=(Get-Item -LiteralPath $Model).Length
-if($ram -lt ($modelBytes+2GB)){throw "Benchmark blocked: free RAM is below model size plus a 2 GiB reserve."}
+if($ram -lt 2560MB){throw "Benchmark blocked: less than 2.5 GiB free system RAM. Close applications and retry."}
 $roots=@((Join-Path $env:USERPROFILE ".lmstudio\models"),(Join-Path $env:USERPROFILE ".cache\huggingface\hub"),(Join-Path $env:LOCALAPPDATA "Unsloth"),(Join-Path $env:LOCALAPPDATA "AMDLocalAI\drafters"))|Where-Object{Test-Path -LiteralPath $_ -PathType Container}
 $drafts=@()
 foreach($root in $roots){try{$drafts+=@(Get-ChildItem -LiteralPath $root -Filter "*.gguf" -File -Recurse -ErrorAction SilentlyContinue|Where-Object{$_.Name -match '(?i)(dspark|dflash|inkling.*draft|draft.*inkling)'})}catch{}}
@@ -35,7 +35,7 @@ foreach($d in $drafts){
  if($d.Name -match '(?i)dspark'){$type="draft-dspark"}elseif($d.Name -match '(?i)dflash2'){$type="draft-dflash2"}elseif($d.Name -match '(?i)dflash'){$type="draft-dflash"}
  if($type){
   $free=[int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory*1KB
-  if($free -lt ($modelBytes+$d.Length+3GB)){Write-Warning "Skipping $($d.Name): insufficient free RAM plus 3 GiB reserve.";continue}
+  if($free -lt ($d.Length+2560MB)){Write-Warning "Skipping $($d.Name): draft plus 2.5 GiB Windows reserve exceeds free RAM.";continue}
   [void]$candidates.Add([pscustomobject]@{name="$type - $($d.Name)";type=$type;draft_model=$d.FullName;n_max=3})
  }
 }
@@ -61,7 +61,7 @@ try{
   foreach($b in $batches){
    if($gpuFault){break}
    $free=[int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory*1KB
-   if($free -lt ($modelBytes+2GB)){Write-Warning "Stopping: system RAM reserve fell below model size + 2 GiB.";break}
+   if($free -lt 2560MB){Write-Warning "Stopping: free system RAM fell below the 2.5 GiB safety reserve.";break}
    $a=@("--model",$Model,"--parallel","$Parallel","--batch-size","$($b.batch)","--ubatch-size","$($b.ubatch)","--fit","on","--fit-target","$FitTargetMiB","--fit-ctx","$Context","--host","127.0.0.1","--port","$Port","--slots","--api-key",$ApiKey)
    if($GpuLayers -eq "0"){$a+=@("--n-gpu-layers","0","--ctx-size","$Context")}elseif($GpuLayers -ne "auto"){$a+=@("--n-gpu-layers",$GpuLayers)}
    if($supportK -and $supportV -and ($KvCacheType -eq "f16" -or $supportFA)){
