@@ -472,9 +472,10 @@ if ($supportsCacheTypeK -and $supportsCacheTypeV) {
     Write-Warning "This llama.cpp build does not advertise both KV cache type flags; keeping its default cache precision."
 }
 
-# Inkling-2-Mini's published native speculative drafter is DSpark, not
-# DFlash2. Never auto-select the unrelated DFlash2 conversion. CPU-only mode
-# also skips speculation so it can be used as a clean model-load diagnostic.
+# Inkling-2-Mini: prefer its matching DFlash2 sidecar, quantized to Q4_K_M.
+# The BF16 sidecar is often too large for this 8 GB eGPU alongside the target
+# model. Quantize once into the private AMDLocalAI cache; never modify LM Studio
+# or Hugging Face source files. DSpark is deliberately not auto-selected here.
 if ($SpecType -eq "none" -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
     $draftRoots = New-Object 'System.Collections.Generic.List[string]'
     foreach ($root in @(
@@ -490,28 +491,63 @@ if ($SpecType -eq "none" -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) 
             [void]$draftRoots.Add([IO.Path]::GetFullPath($root))
         }
     }
-    $autoDraft = $null
-    $draftMatches = @()
+    $dflashMatches = @()
     foreach ($draftRoot in $draftRoots) {
         try {
-            $draftMatches += @(Get-ChildItem -LiteralPath $draftRoot -Filter "*.gguf" -File -Recurse -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -match '(?i)^dspark[-_].*inkling|inkling.*dspark' })
+            $dflashMatches += @(Get-ChildItem -LiteralPath $draftRoot -Filter "*.gguf" -File -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '(?i)^Inkling-2-Mini-DFlash2.*\.gguf$' })
         } catch {}
     }
-    $autoDraft = $draftMatches |
-        Sort-Object -Property @{ Expression = { if ($_.Name -match '(?i)_old') { 1 } else { 0 } } }, Name |
-        Select-Object -First 1
-    if ($autoDraft) {
-        $SpecType = "draft-dspark"
-        # Unsloth Studio reports 2 as its measured fastest Inkling setting.
-        $SpecDraftNMax = 2
-        $SpecDraftModel = $autoDraft.FullName
-        Write-Host ("Auto-enabled native Inkling DSpark draft: {0}" -f $SpecDraftModel) -ForegroundColor Cyan
+    $q4Draft = $dflashMatches | Where-Object { $_.Name -match '(?i)Q4_(K_M|0)' } | Select-Object -First 1
+    if (-not $q4Draft) {
+        $bf16Draft = $dflashMatches | Where-Object { $_.Name -match '(?i)BF16|F16' } | Select-Object -First 1
+        if ($bf16Draft) {
+            $quantizer = Get-ChildItem -Path (Split-Path $ServerPath -Parent) -Filter "llama-quantize.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $quantizer) {
+                $quantizer = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp") -Filter "llama-quantize.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            }
+            if (-not $quantizer) {
+                throw "Found the Inkling DFlash2 BF16 draft, but llama-quantize.exe is missing. Install a runtime package that includes llama-quantize.exe, then rerun. The source draft was not modified."
+            }
+            $draftCache = Join-Path $stateRoot "drafters"
+            New-Item -ItemType Directory -Force -Path $draftCache | Out-Null
+            $q4Path = Join-Path $draftCache "Inkling-2-Mini-DFlash2-Q4_K_M.gguf"
+            $needsQuantize = $true
+            if (Test-Path -LiteralPath $q4Path -PathType Leaf) {
+                $sourceInfo = Get-Item -LiteralPath $bf16Draft.FullName
+                $targetInfo = Get-Item -LiteralPath $q4Path
+                if ($targetInfo.LastWriteTimeUtc -ge $sourceInfo.LastWriteTimeUtc -and $targetInfo.Length -gt 0) { $needsQuantize = $false }
+            }
+            if ($needsQuantize) {
+                Write-Host ("Quantizing Inkling DFlash2 to Q4_K_M: {0}" -f $bf16Draft.FullName) -ForegroundColor Cyan
+                $previousErrorActionPreference = $ErrorActionPreference
+                try {
+                    $ErrorActionPreference = "Continue"
+                    & $quantizer.FullName $bf16Draft.FullName $q4Path "Q4_K_M"
+                    $quantizeExit = $LASTEXITCODE
+                } finally {
+                    $ErrorActionPreference = $previousErrorActionPreference
+                }
+                if ($quantizeExit -ne 0 -or -not (Test-Path -LiteralPath $q4Path -PathType Leaf) -or (Get-Item -LiteralPath $q4Path).Length -le 0) {
+                    Remove-Item -LiteralPath $q4Path -Force -ErrorAction SilentlyContinue
+                    throw "DFlash2 Q4_K_M quantization failed (exit $quantizeExit). The original BF16 draft was left untouched."
+                }
+                Write-Host ("Created cached Q4_K_M draft ({0:N2} GiB)." -f ((Get-Item -LiteralPath $q4Path).Length / 1GB)) -ForegroundColor Green
+            } else {
+                Write-Host "Using cached Q4_K_M DFlash2 draft." -ForegroundColor Green
+            }
+            $q4Draft = Get-Item -LiteralPath $q4Path
+        }
+    }
+    if ($q4Draft) {
+        $SpecType = "draft-dflash2"
+        $SpecDraftNMax = 7
+        $SpecDraftModel = $q4Draft.FullName
+        Write-Host ("Auto-enabled Inkling DFlash2 Q4 draft: {0}" -f $SpecDraftModel) -ForegroundColor Cyan
     } else {
-        Write-Host "Official Inkling DSpark Q8_0/BF16 draft was not found; using normal decoding." -ForegroundColor DarkGray
+        Write-Host "No Inkling DFlash2 Q4/BF16 sidecar found; using normal decoding. DSpark is not auto-selected." -ForegroundColor Yellow
     }
 }
-
 if (-not $NoMoeCacheFit) {
     if ($supportsMoeCacheFit) {
         $argsList += "--moe-cache-fit"
