@@ -23,7 +23,7 @@ Both launchers now run `scripts/preflight-model.py` before starting the server:
 
 - Reads available and total physical RAM using native Windows, macOS, or Linux
   interfaces; no third-party Python packages are required.
-- Stops by default if available physical RAM is below 1.5 GiB, leaving room for
+- Stops by default if available physical RAM is below 2.5 GiB, leaving room for
   the OS, drivers, browser, and server. An explicit override is possible but
   carries risk.
 - Reduces the starting context based on currently available RAM (maximum 4096
@@ -85,8 +85,15 @@ default with identical prompts and context.
 ## macOS (Mid-2015 Intel MacBook Pro)
 
 Build a CPU-capable binary first. Metal availability for the Radeon R9 M370X
-depends on the OCLP/macOS driver stack and exact build. The launcher does not
-force Metal or assume the AMD dGPU is supported. Check llama-server --list-devices.
+depends on the OCLP/macOS driver stack and exact build. GPU offload is
+opt-in with `LLAMA_GPU_LAYERS=auto`; only then does the launcher request up to
+99 GPU layers when `--list-devices` reports a supported backend. `--fit on`
+remains enabled to fit device memory. Without the opt-in, the existing CPU
+path is preserved. Build an isolated Metal-enabled server with
+`scripts/apple/build-metal.sh` and follow
+[the Intel Mac performance guide](intel-mac-performance.md). Verify the
+actual offloaded-layer count in the server startup log; device detection alone
+does not prove that Metal inference is faster.
 
 ## macOS launcher
 
@@ -150,7 +157,7 @@ This checkout already contains a substantial adaptive MoE expert-cache implement
 `src/llama-moe-cache.cpp`; it is not something the launcher needs to recreate:
 
 - A combined recency/frequency (CRF) policy with decayed expert-use counts and
-  multiple LRU frequency classes. The current half-life is 128 generated tokens,
+  multiple LRU frequency classes. The current half-life is 128 tokens processed by that layer,
   and the use history survives cache evictions.
 - A per-device expert cache with host slot maps, selected-expert planning, hit/miss
   tracking, and protection against evicting experts selected by the current batch.
@@ -221,6 +228,7 @@ the additional Strata scheduler design.
 4. Watch /metrics, /slots, OS memory pressure, and GPU utilization.
 5. Repeat each run at least three times after warm-up.
 
-These are conservative launch helpers, not a substitute for hardware testing.
-They do not yet implement Strata-style frequency-based expert LRU caching or a
-custom on-disk expert store.
+These launch settings and the existing adaptive MoE cache still require
+hardware-specific validation. The cache uses the original mmap-backed GGUF
+files and optional direct I/O; it does not create a separate expert-pack or
+peer-execution storage tier.

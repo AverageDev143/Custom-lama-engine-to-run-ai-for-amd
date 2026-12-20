@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "candidates": [
+    {
+      "type": "draft-dflash",
+      "draft_model": "D:\\Models\\compatible-dflash-draft.gguf",
+      "n_max": 3
+    },
+    {
+      "type": "draft-dspark",
+      "draft_model": "D:\\Models\\compatible-dspark-draft.gguf",
+      "n_max": 3
+    }
+  ]
+}

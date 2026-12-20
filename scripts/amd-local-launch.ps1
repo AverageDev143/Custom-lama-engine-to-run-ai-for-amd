@@ -2,10 +2,17 @@
 param(
     [Parameter(Position=0)][string]$Model,
     [string]$ServerPath,
-    [int]$Context = 4096,
+    [int]$Context = 65536,
     [int]$Parallel = 1,
     [int]$Port = 9931,
+    [string]$ApiKey = "local-engine",
+    [switch]$NoTerminalChat,
     [int]$FitTargetMiB = 1024,
+    [ValidateRange(1024,65536)][int]$MaxGpuUsageMiB = 7168,
+    [ValidatePattern('^(auto|[0-9]+)$')][string]$GpuLayers = "auto",
+    [ValidateSet("none","auto","draft-mtp","draft-simple","draft-eagle3","draft-dflash","draft-dflash2","draft-dspark","draft-lilicorr","ngram-cache","ngram-simple","ngram-map-k","ngram-map-k4v","ngram-mod")][string]$SpecType = "none",
+    [ValidateRange(1,64)][int]$SpecDraftNMax = 3,
+    [string]$SpecDraftModel,
     [switch]$AllowLowMemory,
     [switch]$NoMoeCacheFit,
     [switch]$NoLazyLoading,
@@ -27,16 +34,68 @@ if (-not $Model) {
     $jsonText = (& $pythonCommand.Exe @pythonArgs $scanner --format gguf --json) -join [Environment]::NewLine
     if ($LASTEXITCODE -ne 0) { throw "Local model discovery failed." }
     $models = @(ConvertFrom-Json -InputObject $jsonText)
+    while ($models.Count -eq 1 -and $models[0] -is [array]) { $models = @($models[0]) }
     if ($models.Count -eq 0) { throw "No GGUF models found. Use -Model or set LOCAL_AI_MODEL_PATHS." }
-    Write-Host "Discovered GGUF models:" -ForegroundColor Cyan
-    for ($i=0; $i -lt $models.Count; $i++) {
-        Write-Host ("[{0}] {1} | {2} GiB | {3}" -f ($i+1),$models[$i].name,$models[$i].size_gib,$models[$i].source)
-        Write-Host ("    {0}" -f $models[$i].display_path)
+
+    # Keep the menu compact: show names and sizes first; reveal full paths only
+    # for the selected item. Search and paging operate on the discovered list.
+    $models = @($models | Sort-Object -Property source,name,path)
+    $filtered = @($models)
+    $pageSize = 12
+    $page = 0
+    while ($true) {
+        $pageCount = [math]::Max(1,[math]::Ceiling($filtered.Count / $pageSize))
+        if ($page -ge $pageCount) { $page = $pageCount - 1 }
+        $first = $page * $pageSize
+        $last = [math]::Min($first + $pageSize - 1,$filtered.Count - 1)
+        Write-Host ""
+        Write-Host "LOCAL GGUF MODELS" -ForegroundColor Cyan
+        $shownStart = 0; $shownEnd = 0
+        if ($filtered.Count -gt 0) { $shownStart = $first + 1; $shownEnd = $last + 1 }
+        Write-Host ("Showing {0}-{1} of {2} | Page {3}/{4}" -f $shownStart,$shownEnd,$filtered.Count,($page+1),$pageCount) -ForegroundColor DarkGray
+        if ($filtered.Count -eq 0) {
+            Write-Host "No models match that search." -ForegroundColor Yellow
+        } else {
+            Write-Host (" {0,-4} {1,-42} {2,9}  {3}" -f "No.","MODEL","SIZE","SOURCE") -ForegroundColor DarkGray
+            for ($i=$first; $i -le $last; $i++) {
+                $item = $filtered[$i]
+                $modelName = [string]$item.name
+                if ($modelName.Length -gt 40) { $modelName = $modelName.Substring(0,37) + "..." }
+                $size = "{0:N2} GiB" -f [double]$item.size_gib
+                $source = [string]$item.source
+                if ($source.Length -gt 20) { $source = $source.Substring(0,17) + "..." }
+                Write-Host (" {0,-4} {1,-42} {2,9}  {3}" -f ($i+1),$modelName,$size,$source)
+            }
+        }
+        Write-Host ""
+        Write-Host "Enter number to select | text to search | / to clear | n/p page | q quit" -ForegroundColor Gray
+        $choice = (Read-Host "Model").Trim()
+        if ($choice -match '^(q|quit)$') { throw "Model selection cancelled." }
+        if ($choice -eq "/") { $filtered = @($models); $page = 0; continue }
+        if ($choice -match '^(n|next)$') { if ($page + 1 -lt $pageCount) { $page++ }; continue }
+        if ($choice -match '^(p|prev|previous)$') { if ($page -gt 0) { $page-- }; continue }
+        $index = 0
+        if ([int]::TryParse($choice,[ref]$index)) {
+            if ($index -lt 1 -or $index -gt $filtered.Count) {
+                Write-Host "Enter a number shown in the list." -ForegroundColor Yellow
+                continue
+            }
+            $selected = $filtered[$index-1]
+            Write-Host ""
+            Write-Host ("Selected: {0}" -f $selected.name) -ForegroundColor Green
+            Write-Host ("Path: {0}" -f $selected.display_path) -ForegroundColor DarkGray
+            $Model = $selected.path
+            break
+        }
+        if ([string]::IsNullOrWhiteSpace($choice)) { continue }
+        $needle = $choice.TrimStart('/').ToLowerInvariant()
+        $filtered = @($models | Where-Object {
+            $_.name.ToLowerInvariant().Contains($needle) -or
+            $_.source.ToLowerInvariant().Contains($needle) -or
+            $_.display_path.ToLowerInvariant().Contains($needle)
+        })
+        $page = 0
     }
-    $choice = Read-Host "Select model number"
-    $index = 0
-    if (-not [int]::TryParse($choice,[ref]$index) -or $index -lt 1 -or $index -gt $models.Count) { throw "Invalid model selection." }
-    $Model = $models[$index-1].path
 }
 if (-not (Test-Path $Model -PathType Leaf)) { throw "Model file not found: $Model" }
 if ($Context -lt 512 -or $Parallel -lt 1) { throw "Context must be >= 512 and Parallel must be >= 1." }
@@ -55,24 +114,42 @@ if ($preflightResult.risk -eq "high") {
     $confirm = Read-Host "Continue anyway? Type YES to continue"
     if ($confirm -cne "YES") { throw "Launch cancelled by memory safety guard." }
 }
-if ($Context -gt $preflightResult.recommended_context) {
-    Write-Warning "Reducing context from $Context to $($preflightResult.recommended_context) to protect available RAM."
-    $Context = [int]$preflightResult.recommended_context
-}
+# When Vulkan is available, keep the requested context and let llama.cpp's
+# memory fitter allocate GPU layers against the device budget. The RAM-based
+# context cap is applied later only if the launcher must use CPU inference.
 Write-Host ("Preflight: {0} GiB model; {1} GiB RAM available; risk={2}" -f $preflightResult.model_size_gib,$preflightResult.available_ram_gib,$preflightResult.risk) -ForegroundColor Cyan
 if (-not $ServerPath) {
+    # Prefer this project's own runtime and build outputs. Never borrow a
+    # globally installed server that may belong to LM Studio or another app.
+    $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\unsloth"
     $candidates = @(
+        (Join-Path $runtimeRoot "current\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build\bin\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build\bin\Release\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\RelWithDebInfo\llama-server.exe")
+        (Join-Path $PSScriptRoot "..\build\bin\RelWithDebInfo\llama-server.exe"),
+        (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\llama-server.exe"),
+        (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\Release\llama-server.exe")
     )
-    $ServerPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    $ServerPath = $candidates | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $ServerPath) {
+        # Versioned installs live below .runtime\\llama.cpp\\<build-tag>, not
+        # necessarily in a fixed "current" directory. Search the private tree first.
+        $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object -Property FullName -Descending | Select-Object -First 1
+        if ($privateServer) { $ServerPath = $privateServer.FullName }
+    }
+    if (-not $ServerPath) {
+        $installer = Join-Path $PSScriptRoot "install-llama-cpp.ps1"
+        if (-not (Test-Path $installer -PathType Leaf)) { throw "Private llama.cpp installer not found: $installer" }
+        # The installer may emit status text as well as its path. Do not trust
+        # pipeline output; verify the installed executable directly on disk.
+        & $installer -Backend auto
+        $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object -Property FullName -Descending | Select-Object -First 1
+        if ($privateServer) { $ServerPath = $privateServer.FullName }
+    }
 }
-if (-not $ServerPath) {
-    $cmd = Get-Command "llama-server.exe" -ErrorAction SilentlyContinue
-    if ($cmd) { $ServerPath = $cmd.Source }
-}
-if (-not $ServerPath -or -not (Test-Path $ServerPath)) { throw "llama-server.exe not found. Build llama.cpp or pass -ServerPath." }
+if (-not $ServerPath -or -not (Test-Path $ServerPath -PathType Leaf)) { throw "llama-server.exe is unavailable. Re-run to install the private runtime, or pass -ServerPath explicitly." }
 $os = Get-CimInstance Win32_OperatingSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $computer = Get-CimInstance Win32_ComputerSystem
@@ -83,40 +160,326 @@ Write-Host ("CPU: {0}" -f $cpu.Name)
 Write-Host ("RAM: {0} GiB total; {1} GiB currently free" -f $ramGiB, [math]::Round($os.FreePhysicalMemory / 1MB, 1))
 Write-Host "GPU inventory:"
 Get-CimInstance Win32_VideoController | ForEach-Object {
-    $vram = if ($_.AdapterRAM) { [math]::Round($_.AdapterRAM / 1GB, 1) } else { "shared/unknown" }
-    Write-Host (" - {0} ({1} GiB reported)" -f $_.Name, $vram)
+    # Win32_VideoController.AdapterRAM is a 32-bit field on many Windows
+    # versions and can truncate/overflow for modern GPUs. Never present it
+    # as dedicated VRAM capacity.
+    $memoryDescription = "VRAM capacity unknown (Windows WMI value is unreliable)"
+    if ($_.Name -match '(?i)Radeon\s*\(TM\)\s*PRO\s*WX\s*8200|Radeon PRO WX 8200') {
+        $memoryDescription = "8 GB dedicated HBM2 (AMD published specification)"
+    } elseif ($_.Name -match '(?i)AMD Radeon Graphics|Radeon\(TM\) Graphics') {
+        $memoryDescription = "integrated GPU; dynamically shared system memory"
+    }
+    Write-Host (" - {0} ({1})" -f $_.Name,$memoryDescription)
 }
+$stateRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI"
+New-Item -ItemType Directory -Force -Path $stateRoot | Out-Null
+$deviceLog = Join-Path $stateRoot "device-enumeration.log"
 Write-Host ""
 Write-Host "llama.cpp devices:"
-& $ServerPath --list-devices
-if ($LASTEXITCODE -ne 0) { throw "Device enumeration failed with exit code $LASTEXITCODE." }
+# Windows PowerShell 5.1 can turn native stderr lines into NativeCommandError
+# records. With ErrorActionPreference=Stop this aborts even when the executable
+# successfully prints its version. Temporarily use Continue while capturing
+# both streams, then restore the launcher's strict error handling.
+$previousErrorActionPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = "Continue"
+    $versionOutput = (& $ServerPath --version 2>&1 | ForEach-Object { "$_" }) -join [Environment]::NewLine
+    $versionExit = $LASTEXITCODE
+    $deviceOutput = @(& $ServerPath --list-devices 2>&1 | ForEach-Object { "$_" })
+    $deviceExit = $LASTEXITCODE
+    $deviceText = $deviceOutput -join [Environment]::NewLine
+}
+finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+}
+@(
+    "Server executable: $ServerPath"
+    "Version command exit: $versionExit"
+    "Version output:"
+    $versionOutput
+    "Device enumeration exit: $deviceExit"
+    "Device enumeration output:"
+    $deviceText
+) | Set-Content -LiteralPath $deviceLog -Encoding UTF8
+Write-Host $deviceText
+Write-Host "Device diagnostic log: $deviceLog" -ForegroundColor DarkGray
+if ($deviceExit -ne 0) {
+    Write-Warning "llama.cpp device enumeration failed (exit $deviceExit). Continuing safely without automatic GPU offload."
+    if ($GpuLayers -eq "auto") { $GpuLayers = "0" }
+}
+if ($GpuLayers -eq "auto") {
+    if ($deviceText -match '(?im)^\s*Vulkan[0-9]*:') {
+        $GpuLayers = "auto"
+        Write-Host "Vulkan backend detected; leaving GPU layer placement automatic for memory fitting." -ForegroundColor Green
+    } else {
+        $GpuLayers = "0"
+        Write-Warning "No Vulkan device reported by this llama-server build. Keeping CPU inference."
+    }
+}
+if ($GpuLayers -ne "0") {
+    # Vulkan heap sizes may include driver-managed shared memory. Keep a strict
+    # allocation ceiling by reserving the difference between reported heap size
+    # and the configured budget from llama.cpp's memory fitter.
+    $vulkanHeapMatch = [regex]::Match($deviceText,'(?im)^\s*Vulkan[0-9]*:.*?\((\d+)\s+MiB,\s*(\d+)\s+MiB free\)')
+    if (-not $vulkanHeapMatch.Success) {
+        Write-Warning "Vulkan memory telemetry unavailable; disabling GPU offload because the GPU cap cannot be enforced."
+        $GpuLayers = "0"
+    } else {
+        $reportedTotalMiB = [int]$vulkanHeapMatch.Groups[1].Value
+        $reportedFreeMiB = [int]$vulkanHeapMatch.Groups[2].Value
+        $requiredReserveMiB = [math]::Max(1024,($reportedTotalMiB - $MaxGpuUsageMiB))
+        $FitTargetMiB = [math]::Max($FitTargetMiB,$requiredReserveMiB)
+        $estimatedUsedMiB = [math]::Max(0,($reportedTotalMiB - $reportedFreeMiB))
+        $estimatedAdditionalMiB = [math]::Max(0,($reportedFreeMiB - $FitTargetMiB))
+        Write-Host ("Vulkan memory: {0:N0} MiB total; {1:N0} MiB free; {2:N0} MiB estimated in use." -f $reportedTotalMiB,$reportedFreeMiB,$estimatedUsedMiB) -ForegroundColor DarkGray
+        Write-Host ("GPU budget: {0:N0} MiB maximum; fit reserve: {1:N0} MiB." -f $MaxGpuUsageMiB,$FitTargetMiB) -ForegroundColor Green
+        if ($estimatedAdditionalMiB -le 0) {
+            Write-Warning "No safe GPU allocation headroom remains under the configured budget; switching to CPU."
+            $GpuLayers = "0"
+        }
+    }
+}
+if ($GpuLayers -eq "0" -and $Context -gt $preflightResult.recommended_context) {
+    Write-Warning "CPU mode: reducing context from $Context to $($preflightResult.recommended_context) to protect system RAM."
+    $Context = [int]$preflightResult.recommended_context
+}
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
-    "--ctx-size","$Context",
     "--parallel","$Parallel",
-    "--batch-size","256",
-    "--ubatch-size","128",
+    "--batch-size","512",
+    "--ubatch-size","256",
     "--fit","on",
-    "--fit-ctx","1024",
     "--fit-target","$FitTargetMiB",
     "--host","127.0.0.1",
     "--port","$Port",
     "--slots"
 )
+if ($GpuLayers -eq "0") {
+    # CPU mode uses the explicit, RAM-preflight-limited context.
+    $argsList += @("--n-gpu-layers","0","--ctx-size","$Context","--fit-ctx","$Context")
+} else {
+    # Leave GPU layer count and context unset so llama.cpp's fitter can choose
+    # the maximum context and layer placement that fit below the VRAM margin.
+    # An explicit --ctx-size or --n-gpu-layers pins that value and blocks fitting.
+    if ($GpuLayers -ne "auto") { $argsList += @("--n-gpu-layers",$GpuLayers) }
+    $argsList += @("--fit-ctx","1024")
+}
 if (-not $NoMetrics) { $argsList += "--metrics" }
-if (-not $NoMoeCacheFit) { $argsList += "--moe-cache-fit" }
-if (-not $NoLazyLoading) { $argsList += @("--lazy-mode","auto") }
+
+# llama.cpp command-line options vary between upstream and Unsloth release
+# builds. Probe this exact executable instead of assuming optional fork flags
+# exist; one unknown option makes the entire server exit before startup.
+$previousErrorActionPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = "Continue"
+    $helpOutput = (& $ServerPath --help 2>&1 | ForEach-Object { "$_" }) -join [Environment]::NewLine
+}
+finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+}
+$supportsMoeCacheFit = $helpOutput -match '(?m)--moe-cache-fit'
+$supportsMoeCacheCpuShare = $helpOutput -match '(?m)--moe-cache-cpu-share'
+$supportsLazyMode = $helpOutput -match '(?m)--lazy-mode'
+
+if (-not $NoMoeCacheFit) {
+    if ($supportsMoeCacheFit) {
+        $argsList += "--moe-cache-fit"
+    } else {
+        Write-Host "MoE cache auto-fit is not supported by this llama.cpp build; skipping that optional optimization." -ForegroundColor DarkGray
+    }
+}
+if (-not $NoLazyLoading) {
+    if ($supportsLazyMode) {
+        $argsList += @("--lazy-mode","auto")
+    } else {
+        Write-Host "Lazy loading is not supported by this llama.cpp build; using its default model loading behavior." -ForegroundColor DarkGray
+    }
+}
 if ($env:LLAMA_MOE_CACHE_CPU_SHARE) {
     $share = 0.0
     if (-not [double]::TryParse($env:LLAMA_MOE_CACHE_CPU_SHARE,[ref]$share) -or $share -lt 0 -or $share -gt 1) { throw "LLAMA_MOE_CACHE_CPU_SHARE must be between 0 and 1." }
-    $argsList += @("--moe-cache-cpu-share","$share")
+    if ($supportsMoeCacheCpuShare) {
+        $argsList += @("--moe-cache-cpu-share","$share")
+    } else {
+        Write-Warning "LLAMA_MOE_CACHE_CPU_SHARE was set, but this llama.cpp build does not support --moe-cache-cpu-share; ignoring it."
+    }
+}
+if ($SpecType -eq "auto") {
+    $selector = Join-Path $PSScriptRoot "auto-spec.ps1"
+    if (-not (Test-Path $selector -PathType Leaf)) { throw "Automatic selector not found: $selector" }
+    & $selector -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -FitTargetMiB $FitTargetMiB -GpuLayers $GpuLayers
+    exit $LASTEXITCODE
+}
+if ($SpecType -ne "none") {
+    $argsList += @("--spec-type",$SpecType,"--spec-draft-n-max","$SpecDraftNMax")
+    if ($SpecDraftModel) {
+        if (-not (Test-Path $SpecDraftModel -PathType Leaf)) { throw "Speculative draft model not found: $SpecDraftModel" }
+        $argsList += @("--spec-draft-model",(Resolve-Path $SpecDraftModel).Path)
+    }
+    Write-Host ("Speculative decoding: {0} (max draft tokens: {1})" -f $SpecType,$SpecDraftNMax) -ForegroundColor Cyan
+} elseif ($SpecDraftModel) {
+    throw "-SpecDraftModel requires an explicit -SpecType."
 }
 if ($ExtraArgs) { $argsList += $ExtraArgs }
 Write-Host ""
-Write-Host "Starting local API at http://127.0.0.1:$Port" -ForegroundColor Green
-if (-not $NoMetrics) { Write-Host "Metrics: http://127.0.0.1:$Port/metrics" }
-Write-Host "Slots:   http://127.0.0.1:$Port/slots"
-Write-Host ("Safety: context={0}, batch=256, ubatch=128, fit margin={1} MiB, parallel={2}" -f $Context,$FitTargetMiB,$Parallel)
-Write-Host "Use Ctrl+C to stop. Extra arguments are appended."
-& $ServerPath @argsList
-exit $LASTEXITCODE
+# Bind only to loopback. The API key protects local clients from accidental
+# requests by other local processes; it is not intended as remote-network auth.
+if ([string]::IsNullOrWhiteSpace($ApiKey)) { throw "ApiKey cannot be empty." }
+$argsList += @("--api-key",$ApiKey)
+$stdoutLog = Join-Path $stateRoot "server.stdout.log"
+$stderrLog = Join-Path $stateRoot "server.stderr.log"
+$pidFile = Join-Path $stateRoot "server.pid"
+$baseUrl = "http://127.0.0.1:$Port"
+$healthUrl = "$baseUrl/health"
+
+try {
+    Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop | Out-Null
+    Write-Warning "A server is already responding on port $Port. Reusing it; verify it is your intended local model server."
+} catch {
+    $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\"') + '"' })
+    Write-Host "Starting local API at $baseUrl" -ForegroundColor Green
+    if (-not $NoMetrics) { Write-Host "Metrics: $baseUrl/metrics" }
+    Write-Host "OpenAI API: $baseUrl/v1/chat/completions"
+    Write-Host "Models:     $baseUrl/v1/models"
+    Write-Host ("Safety: context={0}, batch=512, ubatch=256, GPU cap={1} MiB, fit reserve={2} MiB, parallel={3}" -f $(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$MaxGpuUsageMiB,$FitTargetMiB,$Parallel)
+    $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\"') + '"' })
+    if ($GpuLayers -eq "0") {
+        Write-Host ("Starting CPU server with context {0:N0}." -f $Context) -ForegroundColor Cyan
+    } else {
+        Write-Host "Starting Vulkan server with automatic maximum-fitting context (minimum 1,024 tokens)." -ForegroundColor Cyan
+    }
+    $serverProcess = Start-Process -FilePath $ServerPath -ArgumentList ($quotedArgs -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+    Set-Content -LiteralPath $pidFile -Value $serverProcess.Id -Encoding ASCII
+    $ready = $false
+    for ($attempt=0; $attempt -lt 90; $attempt++) {
+        Start-Sleep -Seconds 1
+        if ($serverProcess.HasExited) { break }
+        try {
+            Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop | Out-Null
+            $ready = $true
+            break
+        } catch {}
+    }
+    if (-not $ready) {
+        if (-not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue }
+        Write-Host "llama-server did not become healthy. Recent server output:" -ForegroundColor Red
+        if (Test-Path $stderrLog) { Get-Content $stderrLog -Tail 60 }
+        if (Test-Path $stdoutLog) { Get-Content $stdoutLog -Tail 30 }
+        throw "Local API startup failed. Logs: $stderrLog"
+    }
+    if ($GpuLayers -eq "0") {
+        Write-Host ("Server is healthy. PID: {0}; context: {1:N0}" -f $serverProcess.Id,$Context) -ForegroundColor Green
+    } else {
+        Write-Host ("Server is healthy. PID: {0}; context selected by Vulkan memory fitting." -f $serverProcess.Id) -ForegroundColor Green
+    }
+}
+if ($NoTerminalChat) {
+    Write-Host "API is running in the background. Stop it with .\scripts\stop-ai.ps1"
+    $global:LASTEXITCODE = 0
+    return
+}
+
+# Terminal chat client with a live generation spinner and server timing metrics.
+try {
+    $modelList = Invoke-RestMethod -Uri "$baseUrl/v1/models" -TimeoutSec 10
+    $modelId = [string]$modelList.data[0].id
+} catch { $modelId = "local-model" }
+$messages = New-Object 'System.Collections.Generic.List[object]'
+$messages.Add(@{ role="system"; content="You are a helpful assistant." })
+Write-Host ""
+Write-Host "============================================================" -ForegroundColor DarkCyan
+Write-Host "  AMD LOCAL ENGINE" -ForegroundColor Cyan
+Write-Host ("  Vulkan accelerated  |  Context: {0}  |  API: {1}" -f $(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$Port) -ForegroundColor DarkGray
+Write-Host "============================================================" -ForegroundColor DarkCyan
+Write-Host "Model: $modelId" -ForegroundColor Gray
+Write-Host "Commands: /clear  /status  /exit" -ForegroundColor DarkGray
+while ($true) {
+    Write-Host ""
+    Write-Host "YOU" -ForegroundColor Cyan
+    $prompt = Read-Host "  >"
+    if ([string]::IsNullOrWhiteSpace($prompt)) { continue }
+    $command = $prompt.Trim().ToLowerInvariant()
+    if ($command -eq "/exit" -or $command -eq "/quit") {
+        Write-Host "Chat closed. The API server remains running; use .\scripts\stop-ai.ps1 to stop it." -ForegroundColor DarkGray
+        $global:LASTEXITCODE = 0
+        return
+    } elseif ($command -eq "/clear") {
+        $messages.Clear()
+        $messages.Add(@{ role="system"; content="You are a helpful assistant." })
+        Write-Host "Conversation cleared." -ForegroundColor DarkGray
+        continue
+    } elseif ($command -eq "/status") {
+        try { Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3 | Out-Null; Write-Host "API healthy at $baseUrl" -ForegroundColor Green }
+        catch { Write-Warning "API health check failed: $_" }
+        continue
+    }
+    $messages.Add(@{ role="user"; content=$prompt })
+    $request = @{ model=$modelId; messages=@($messages.ToArray()); temperature=0.7; stream=$false } | ConvertTo-Json -Depth 20
+    $job = Start-Job -ArgumentList $baseUrl,$ApiKey,$request -ScriptBlock {
+        param($url,$key,$body)
+        try {
+            $result = Invoke-RestMethod -Uri "$url/v1/chat/completions" -Method Post -Headers @{ Authorization="Bearer $key" } -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600
+            ConvertTo-Json -InputObject $result -Depth 30 -Compress
+        } catch {
+            ConvertTo-Json -InputObject @{ __error=$_.Exception.Message } -Compress
+        }
+    }
+    $frames = @("|","/","-","\")
+    $frame = 0
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($job.State -eq "Running") {
+        $elapsed = [math]::Floor($watch.Elapsed.TotalSeconds)
+        Write-Host (([char]13).ToString() + "  {0} Generating response... {1}s" -f $frames[$frame % $frames.Count],$elapsed) -NoNewline -ForegroundColor DarkCyan
+        $frame++
+        Wait-Job -Job $job -Timeout 0.12 | Out-Null
+    }
+    $watch.Stop()
+    Write-Host (([char]13).ToString() + (" " * 52) + ([char]13).ToString()) -NoNewline
+    $jobText = Receive-Job -Job $job -ErrorAction SilentlyContinue | Out-String
+    Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+    try {
+        $response = ConvertFrom-Json -InputObject $jobText
+        if ($response.__error) { throw $response.__error }
+        $answer = [string]$response.choices[0].message.content
+        Write-Host ""
+        Write-Host "ASSISTANT" -ForegroundColor Green
+        Write-Host "------------------------------------------------------------" -ForegroundColor DarkGray
+        Write-Host $answer
+        Write-Host "------------------------------------------------------------" -ForegroundColor DarkGray
+
+        $timings = $response.timings
+        $promptTps = $null
+        $generationTps = $null
+        if ($timings) {
+            if ($timings.prompt_per_second) { $promptTps = [double]$timings.prompt_per_second }
+            if ($timings.predicted_per_second) { $generationTps = [double]$timings.predicted_per_second }
+            if ($null -eq $promptTps -and $timings.prompt_ms -gt 0 -and $timings.prompt_n -gt 0) {
+                $promptTps = [double]$timings.prompt_n / ([double]$timings.prompt_ms / 1000.0)
+            }
+            if ($null -eq $generationTps -and $timings.predicted_ms -gt 0 -and $timings.predicted_n -gt 0) {
+                $generationTps = [double]$timings.predicted_n / ([double]$timings.predicted_ms / 1000.0)
+            }
+        }
+        $promptTokens = 0
+        $generatedTokens = 0
+        if ($response.usage) {
+            $promptTokens = [int]$response.usage.prompt_tokens
+            $generatedTokens = [int]$response.usage.completion_tokens
+        }
+        if ($promptTokens -eq 0 -and $timings.prompt_n) { $promptTokens = [int]$timings.prompt_n }
+        if ($generatedTokens -eq 0 -and $timings.predicted_n) { $generatedTokens = [int]$timings.predicted_n }
+        $stats = @()
+        if ($null -ne $promptTps) { $stats += ("Prompt processing (prefill): {0:N1} tok/s" -f $promptTps) }
+        else { $stats += "Prompt processing: n/a" }
+        if ($null -ne $generationTps) { $stats += ("Generation (decode): {0:N1} tok/s" -f $generationTps) }
+        else { $stats += "Generation: n/a" }
+        $stats += ("Tokens: {0} prompt / {1} generated" -f $promptTokens,$generatedTokens)
+        $stats += ("Elapsed: {0:N1}s" -f $watch.Elapsed.TotalSeconds)
+        Write-Host ("  " + ($stats -join "  |  ")) -ForegroundColor DarkCyan
+        $messages.Add(@{ role="assistant"; content=$answer })
+    } catch {
+        Write-Warning "Chat request failed: $_"
+        if (Test-Path $stderrLog) { Write-Host "Recent server errors:"; Get-Content $stderrLog -Tail 12 }
+        if ($messages.Count -gt 1) { $messages.RemoveAt($messages.Count - 1) }
+    }
+}

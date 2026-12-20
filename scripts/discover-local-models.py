@@ -20,23 +20,25 @@ def default_roots() -> list[tuple[str, Path]]:
             p = Path(value).expanduser()
             if p not in [x[1] for x in roots]:
                 roots.append((label, p))
-    # Current LM Studio layout and legacy/community layouts.
+    # LM Studio supports a configurable model directory. Scan its current
+    # default plus the documented legacy/community paths because existing
+    # installations may still use those locations.
     add("LM Studio", home / ".lmstudio" / "models")
-    add("LM Studio", home / ".cache" / "lm-studio" / "models")
-    add("LM Studio", home / "lm-studio" / "models")
-    # Unsloth Studio uses the Hugging Face Hub cache by default.
-    hf_home = os.environ.get("HF_HOME")
+    add("LM Studio (legacy)", home / ".cache" / "lm-studio" / "models")
+    add("LM Studio (legacy)", home / "lm-studio" / "models")
+    # Unsloth Studio uses the Hugging Face Hub cache by default. Respect the
+    # same override precedence as huggingface_hub: HF_HUB_CACHE, then HF_HOME,
+    # then XDG_CACHE_HOME, then the platform default.
     hf_hub = os.environ.get("HF_HUB_CACHE")
+    hf_home = os.environ.get("HF_HOME")
     xdg = os.environ.get("XDG_CACHE_HOME")
     if hf_hub:
         add("Unsloth / Hugging Face", hf_hub)
     elif hf_home:
-        add("Unsloth / Hugging Face", Path(hf_home) / "hub")
+        add("Unsloth / Hugging Face", Path(hf_home).expanduser() / "hub")
     else:
-        add("Unsloth / Hugging Face", (Path(xdg).expanduser() if xdg else home / ".cache") / "huggingface" / "hub")
-    # Windows Unsloth cache and user-customized Hugging Face paths.
-    if platform.system() == "Windows":
-        add("Unsloth / Hugging Face", home / ".cache" / "huggingface" / "hub")
+        cache_root = Path(xdg).expanduser() if xdg else home / ".cache"
+        add("Unsloth / Hugging Face", cache_root / "huggingface" / "hub")
     custom = os.environ.get("LOCAL_AI_MODEL_PATHS", "")
     separator = ";" if os.name == "nt" else os.pathsep
     for item in custom.split(separator):

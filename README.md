@@ -1,111 +1,114 @@
-# llama.cpp
+# AMD Local AI Engine
 
-![llama.cpp](https://raw.githubusercontent.com/ggml-org/llama-brand/refs/heads/master/logo/svg/cover/llama-cpp/cover-llama-cpp-dark.svg)
+A Windows-first local inference runtime built on the [Unsloth llama.cpp fork](https://github.com/unslothai/llama.cpp). This branch adds AMD Vulkan launch support, local GGUF discovery, conservative RAM preflight checks, and experimental benchmark-driven speculative decoding selection.
 
-<div align="center">
+> Experimental: this software reduces avoidable memory pressure but cannot guarantee protection from every GPU driver reset, hardware fault, or sudden allocation spike. Keep a known-good CPU path.
 
-<b>LLM inference in C/C++</b>
+## Features
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Release](https://img.shields.io/github/v/release/ggml-org/llama.cpp?color=brightgreen)](https://github.com/ggml-org/llama.cpp/releases?q=tag:v1)
-[![Nightly](https://img.shields.io/github/v/release/ggml-org/llama.cpp?label=nightly&filter=b*&color=orange)](https://github.com/ggml-org/llama.cpp/releases?q=b)
-[![Server](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/server.yml?label=Server)](https://github.com/ggml-org/llama.cpp/actions/workflows/server.yml)
-[![Docker](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/docker.yml?label=Docker)](https://github.com/ggml-org/llama.cpp/actions/workflows/docker.yml)
-[![Winget](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/winget.yml?label=Winget)](https://github.com/ggml-org/llama.cpp/actions/workflows/winget.yml)
+- Windows PowerShell launcher, local GGUF discovery, and interactive terminal chat.
+- Local OpenAI-compatible API with Hermes/client setup helper.
+- Available-RAM preflight, adaptive context startup, and a 7 GiB Vulkan allocation budget through llama.cpp memory fitting.
+- Vulkan device enumeration and GPU layer offload.
+- Automatic speculative selection by measured decode throughput.
+- Optional model-specific MTP, DFlash, DSpark, EAGLE-3, LiliCorr, and simple draft candidates.
+- Windows Vulkan setup and performance documentation.
 
-[v1.0.0](https://huggingface.co/blog/ggml-org/llama-cpp-v1) / [ggml](https://github.com/ggml-org/ggml) / [ops](https://github.com/ggml-org/llama.cpp/blob/master/docs/ops.md) / [maintainer PRs](https://github.com/ggml-org/llama.cpp/pulls?q=is%3Apr%20is%3Aopen%20draft%3AFalse%20(author%3Asanmai%20OR%20author%3Argerganov%20OR%20author%3AKitaitiMakoto%20OR%20author%3Adanbev%20OR%20author%3Aaldehir%20OR%20author%3Amax-krasnyansky%20OR%20author%3ACISC%20OR%20author%3Aggerganov%20OR%20author%3Aam17an%20OR%20author%3Ajhen0409%20OR%20author%3Abartowski1182%20OR%20author%3Anikwen%20OR%20author%3Ahipudding%20OR%20author%3Aravi9%20OR%20author%3AServeurpersoCom%20OR%20author%3Athelittlefireman%20OR%20author%3Apwilkin%20OR%20author%3Areeselevine%20OR%20author%3Angxson%20OR%20author%3Ajeffbolznv%20OR%20author%3Amarty1885%20OR%20author%3A0cc4m%20OR%20author%3ATitaniumtown%20OR%20author%3Aangt%20OR%20author%3AIMbackK%20OR%20author%3Aarthw%20OR%20author%3AJohannesGaessler%20OR%20author%3AORippler%20OR%20author%3Aruixiang63%20OR%20author%3Axctan%20OR%20author%3AmasterFoad%20OR%20author%3Aallozaur%20OR%20author%3AAndreas-Krebbel%20OR%20author%3Ayomaytk%20OR%20author%3Aaendk%20OR%20author%3Awine99%20OR%20author%3Agaugarg-nv%20OR%20author%3Ataronaeo%20OR%20author%3Aforforever73%20OR%20author%3Achaxu01%20OR%20author%3Alhez%20OR%20author%3AAlekseiNikiforovIBM%20OR%20author%3Anetrunnereve%20OR%20author%3Afairydreaming%20OR%20author%3Aynankani%20OR%20author%3Aanujj%20OR%20author%3AAaronStGeorge%20OR%20author%3Aanavp-nvidia%20OR%20author%3AGeramy%20OR%20author%3Atboinovski1%20OR%20author%3Awanghqc)%20sort%3Aupdated-desc) / [dev stats](https://github.com/ggml-org/llama.cpp-dev) / [lib llama API](https://github.com/ggml-org/llama.cpp/issues/9289) / [llama-server REST API](https://github.com/ggml-org/llama.cpp/issues/9291)
+## Windows 11 quick start
 
-</div>
+Requirements: PowerShell 5.1+, Python 3, internet access for the first runtime install, and a compatible AMD Vulkan driver for GPU offload. The launcher checks the Unsloth fork's published release manifest for a Windows x64 Vulkan prebuilt, downloads it into `%LOCALAPPDATA%\AMDLocalAI\llama.cpp\unsloth\`, and verifies the archive against the fork's published SHA-256 manifest before extraction. CPU is used only when explicitly requested or when the selected stable release has no Vulkan artifact. When Smart App Control is enforcing, the installer checks Authenticode status of the runtime EXE/DLL files and stops with a diagnostic if Windows does not report them as valid; it never changes Windows security settings.
 
-## Description
+Build from a Visual Studio 2022 Developer PowerShell with CMake and Vulkan SDK:
 
-The main goal of `llama.cpp` is to enable LLM (and MLLM) inference with minimal setup and state-of-the-art performance on a wide range of hardware - locally and in the cloud.
+~~~powershell
+cmake --preset x64-windows-vulkan-release
+cmake --build build-x64-windows-vulkan-release --config Release --target llama-server
+.\build-x64-windows-vulkan-release\bin\llama-server.exe --list-devices
+~~~
 
-The `llama.cpp` project is built on top of the [ggml](https://github.com/ggml-org/ggml) library.
+Confirm that the intended Radeon GPU appears. A Vulkan build alone does not prove the eGPU is selected or faster.
 
-## Quick start
+Launch with the short entry point (it discovers local GGUF models and prompts you to choose one if no model is supplied):
 
-A few options to get `llama.cpp` installed on your machine:
+~~~powershell
+.\run-ai.ps1
+~~~
 
-```bash
-# curl
-curl -LsSf https://llama.app/install.sh | sh
+For Vulkan, the launcher leaves context size and GPU layer placement unset so llama.cpp `--fit` can select the largest context and offload layout that fit the device memory. It sets a 1,024-token minimum context and computes a `--fit-target` reserve to keep reported GPU allocations within a 7,168 MiB (7 GiB) budget. If Vulkan heap telemetry cannot be parsed, GPU offload is disabled rather than claiming the cap is enforced. CPU-only mode retains the conservative RAM-based context cap. `-Context` controls the CPU-mode context; `-MaxGpuUsageMiB` lowers the GPU budget when desired.
 
-# powershell
-irm https://llama.app/install.ps1 | iex
-```
+Or select a model explicitly:
 
-- Visit https://llama.app and follow the instructions
-- Run with Docker - see our [Docker documentation](docs/docker.md)
-- Download pre-built binaries from the [releases page](https://github.com/ggml-org/llama.cpp/releases)
-- Build from source by cloning this repository - check out [our build guide](docs/build.md)
+~~~powershell
+.\run-ai.ps1 "D:\Models\model.gguf"
+~~~
 
-Once installed:
+The launcher prefers its private runtime and local build folders. It never searches the global PATH for `llama-server.exe`, so it will not accidentally use another application's runtime. The private runtime stays outside the project and is reused when you extract newer project versions. Pass `-ServerPath` only to explicitly override it. Advanced options:
 
-```sh
-# Download and run a model directly from Hugging Face
-llama cli -hf ggml-org/Qwen3.5-0.8B-GGUF
+~~~powershell
+.\run-ai.ps1 "D:\Models\model.gguf" -Context 4096 -GpuLayers auto
+~~~
 
-# Launch OpenAI-compatible API server
-llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
-```
+Use -GpuLayers 0 for a CPU-only control run. The API binds to 127.0.0.1 by default, uses the local API key local-engine, and offers terminal chat in the same PowerShell window. Type /exit to leave chat while keeping the API server running; stop it with .\scripts\stop-ai.ps1. Configure Hermes and other OpenAI-compatible clients with .\scripts\setup-clients.ps1. See [OpenAI-compatible API and client setup](docs/openai-compatible-api.md).
 
-<table align="center">
-    <tr>
-        <td align="center" width=50%>
-            <img width="1310" height="888" alt="VLM session with `llama cli`" src="https://github.com/user-attachments/assets/88726b48-1713-48aa-a525-95a02e78afc4" />
-            <i>VLM session with <b>llama cli</b></i>
-        </td>
-        <td align="center">
-            <img width="1392" height="958" alt="Llama Chat, the built-in chat app, against `llama serve` running Qwen 3.6" src="https://github.com/user-attachments/assets/b402f972-2e32-4def-8771-8d849f08cf2e" />
-            <i>Llama Chat, the built-in chat app, against <b>llama serve</b></i>
-        </td>
-    </tr>
-<table>
+## Automatic speculative selection
+
+~~~powershell
+.\scripts\amd-local-launch.ps1 "D:\Models\model.gguf" -ServerPath ".\build-x64-windows-vulkan-release\bin\llama-server.exe" -GpuLayers auto -SpecType auto
+~~~
+
+The selector benchmarks:
+1. Normal generation (baseline).
+2. MTP, if the target model contains compatible MTP heads.
+3. ngram-mod.
+4. ngram-simple.
+5. Any external draft models explicitly configured in the candidate manifest.
+
+Each candidate runs in a separate server process with the same target model and launch settings. The selector waits for server health, sends repeated fixed-prompt completion requests, reads decode throughput from server timing fields, compares median tokens/second, stops trial processes, and starts the fastest successful configuration. The baseline is included so speculation is only selected if it wins the benchmark.
+
+### External draft candidates
+
+Copy the example manifest and edit its paths:
+
+~~~powershell
+Copy-Item .\scripts\speculative-candidates.example.json .\scripts\speculative-candidates.json
+notepad .\scripts\speculative-candidates.json
+~~~
+
+Supported external types: draft-simple, draft-eagle3, draft-dflash, draft-dflash2, draft-dspark, and draft-lilicorr. Each requires a compatible draft GGUF converted for the exact target model/backbone. Drafts are not downloaded automatically and compatibility is not inferred from filenames.
+
+### Memory limits
+
+- Target-model preflight retains its 2.5 GiB available-RAM floor. Vulkan context and layer placement are auto-fitted at startup using the 7 GiB allocation budget; CPU-only mode retains the RAM-based context reduction.
+- Before loading a separate draft, the selector requires the target and draft file sizes plus a 3 GiB free-RAM reserve. This is a screening heuristic, not an exact resident-memory estimate.
+- llama.cpp memory fitting remains enabled for every candidate.
+- Windows Vulkan drivers do not expose consistent per-process free-VRAM telemetry. Startup and benchmark failures are rejected, but no software layer can guarantee that a driver will never reset.
+
+## Manual speculative mode
+
+~~~powershell
+# MTP-capable target only
+.\scripts\amd-local-launch.ps1 "D:\Models\mtp-model.gguf" -SpecType draft-mtp
+
+# Compatible separate draft
+.\scripts\amd-local-launch.ps1 "D:\Models\target.gguf" -SpecType draft-simple -SpecDraftModel "D:\Models\compatible-draft.gguf"
+~~~
+
+See [speculative decoding](docs/speculative.md) for method requirements.
+
+## Benchmarking
+
+Keep model, quantization, context, prompt, output length, GPU layers, and background workload identical. Compare decode tokens/second separately from prompt-processing speed. Repeat tests after changing the model, context, GPU, or server build.
 
 ## Documentation
 
-#### AMD multi-platform launcher (experimental)
+- [Windows Vulkan and automatic speculative selection](docs/windows-egpu-performance.md)
+- [OpenAI-compatible API and client setup](docs/openai-compatible-api.md)
+- [Speculative decoding methods](docs/speculative.md)
+- [Adaptive runtime and model discovery](docs/strata-inspired-runtime.md)
+- [Intel Mac performance notes](docs/intel-mac-performance.md)
+- [Build instructions](docs/build.md)
+- [Upstream llama.cpp documentation](https://github.com/ggml-org/llama.cpp/tree/master/docs)
 
-- [Adaptive runtime and model discovery guide](docs/strata-inspired-runtime.md)
-- Windows: `scripts/amd-local-launch.ps1`
-- macOS/Linux: `scripts/amd-local-launch.sh`
-- [Local model scanner](scripts/discover-local-models.py) (LM Studio and Hugging Face/Unsloth caches)
-- [Memory preflight / crash guard](scripts/preflight-model.py) (RAM checks, context reduction, conservative batch sizing)
+## License
 
-#### Tools
-
-- [cli](tools/cli/README.md)
-- [completion](tools/completion/README.md)
-- [server](tools/server/README.md)
-- [Text-to-speech (TTS) models](docs/multimodal/tts.md)
-- [GBNF grammars](grammars/README.md)
-
-#### Development
-
-- [How to build](docs/build.md)
-- [Running on Docker](docs/docker.md)
-- [Build on Android](docs/android.md)
-- [Multi-GPU usage](docs/multi-gpu.md)
-- [Performance troubleshooting](docs/development/token_generation_performance_tips.md)
-- [GGML tips & tricks](https://github.com/ggml-org/llama.cpp/wiki/GGML-Tips-&-Tricks)
-- [XCFramework](docs/xcframework.md)
-- [Completions](docs/completions.md)
-- [Models](docs/models.md)
-- [Release process](docs/release.md)
-
-## Contributing
-
-- Contributors can open PRs
-- Collaborators will be invited based on contributions
-- Maintainers can push to branches in the `llama.cpp` repo and merge PRs into the `master` branch
-- Any help with managing issues, PRs and projects is very appreciated!
-- Read the [CONTRIBUTING.md](CONTRIBUTING.md) for more information
-
-## Acknowledgements
-
-- [yhirose/cpp-httplib](https://github.com/yhirose/cpp-httplib) - Single-header HTTP server, used by `llama-server` - MIT license
-- [google/wuffs](https://github.com/google/wuffs) - Single-file image format decoder, used by multimodal subsystem - Apache 2.0 or MIT license
-- [nlohmann/json](https://github.com/nlohmann/json) - Single-header JSON library, used by various tools/examples - MIT License
-- [mackron/miniaudio](https://github.com/mackron/miniaudio) - Single-header audio format decoder, used by multimodal subsystem - Public domain
-- [sheredom/subprocess.h](https://github.com/sheredom/subprocess.h) - Single-header process launching solution for C and C++ - Public domain
+This repository retains the upstream llama.cpp licensing and notices. See LICENSE and upstream third-party notices.
