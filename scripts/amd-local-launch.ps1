@@ -231,12 +231,44 @@ $argsList = @(
     "--slots"
 )
 if (-not $NoMetrics) { $argsList += "--metrics" }
-if (-not $NoMoeCacheFit) { $argsList += "--moe-cache-fit" }
-if (-not $NoLazyLoading) { $argsList += @("--lazy-mode","auto") }
+
+# llama.cpp command-line options vary between upstream and Unsloth release
+# builds. Probe this exact executable instead of assuming optional fork flags
+# exist; one unknown option makes the entire server exit before startup.
+$previousErrorActionPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = "Continue"
+    $helpOutput = (& $ServerPath --help 2>&1 | ForEach-Object { "$_" }) -join [Environment]::NewLine
+}
+finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+}
+$supportsMoeCacheFit = $helpOutput -match '(?m)--moe-cache-fit'
+$supportsMoeCacheCpuShare = $helpOutput -match '(?m)--moe-cache-cpu-share'
+$supportsLazyMode = $helpOutput -match '(?m)--lazy-mode'
+
+if (-not $NoMoeCacheFit) {
+    if ($supportsMoeCacheFit) {
+        $argsList += "--moe-cache-fit"
+    } else {
+        Write-Host "MoE cache auto-fit is not supported by this llama.cpp build; skipping that optional optimization." -ForegroundColor DarkGray
+    }
+}
+if (-not $NoLazyLoading) {
+    if ($supportsLazyMode) {
+        $argsList += @("--lazy-mode","auto")
+    } else {
+        Write-Host "Lazy loading is not supported by this llama.cpp build; using its default model loading behavior." -ForegroundColor DarkGray
+    }
+}
 if ($env:LLAMA_MOE_CACHE_CPU_SHARE) {
     $share = 0.0
     if (-not [double]::TryParse($env:LLAMA_MOE_CACHE_CPU_SHARE,[ref]$share) -or $share -lt 0 -or $share -gt 1) { throw "LLAMA_MOE_CACHE_CPU_SHARE must be between 0 and 1." }
-    $argsList += @("--moe-cache-cpu-share","$share")
+    if ($supportsMoeCacheCpuShare) {
+        $argsList += @("--moe-cache-cpu-share","$share")
+    } else {
+        Write-Warning "LLAMA_MOE_CACHE_CPU_SHARE was set, but this llama.cpp build does not support --moe-cache-cpu-share; ignoring it."
+    }
 }
 if ($SpecType -eq "auto") {
     $selector = Join-Path $PSScriptRoot "auto-spec.ps1"
