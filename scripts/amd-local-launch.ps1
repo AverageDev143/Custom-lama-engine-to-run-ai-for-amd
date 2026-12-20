@@ -2,7 +2,7 @@
 param(
     [Parameter(Position=0)][string]$Model,
     [string]$ServerPath,
-    [int]$Context = 4096,
+    [int]$Context = 8192,
     [int]$Parallel = 1,
     [int]$Port = 9931,
     [string]$ApiKey = "local-engine",
@@ -113,10 +113,9 @@ if ($preflightResult.risk -eq "high") {
     $confirm = Read-Host "Continue anyway? Type YES to continue"
     if ($confirm -cne "YES") { throw "Launch cancelled by memory safety guard." }
 }
-if ($Context -gt $preflightResult.recommended_context) {
-    Write-Warning "Reducing context from $Context to $($preflightResult.recommended_context) to protect available RAM."
-    $Context = [int]$preflightResult.recommended_context
-}
+# When Vulkan is available, keep the requested context and let llama.cpp's
+# memory fitter allocate GPU layers against the device budget. The RAM-based
+# context cap is applied later only if the launcher must use CPU inference.
 Write-Host ("Preflight: {0} GiB model; {1} GiB RAM available; risk={2}" -f $preflightResult.model_size_gib,$preflightResult.available_ram_gib,$preflightResult.risk) -ForegroundColor Cyan
 if (-not $ServerPath) {
     # Prefer this project's own runtime and build outputs. Never borrow a
@@ -216,6 +215,10 @@ if ($GpuLayers -eq "auto") {
         Write-Warning "No Vulkan device reported by this llama-server build. Keeping CPU inference."
     }
 }
+if ($GpuLayers -eq "0" -and $Context -gt $preflightResult.recommended_context) {
+    Write-Warning "CPU mode: reducing context from $Context to $($preflightResult.recommended_context) to protect system RAM."
+    $Context = [int]$preflightResult.recommended_context
+}
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
     "--n-gpu-layers",$GpuLayers,
@@ -224,7 +227,7 @@ $argsList = @(
     "--batch-size","256",
     "--ubatch-size","128",
     "--fit","on",
-    "--fit-ctx","1024",
+    "--fit-ctx","$Context",
     "--fit-target","$FitTargetMiB",
     "--host","127.0.0.1",
     "--port","$Port",
@@ -335,7 +338,7 @@ if ($NoTerminalChat) {
     return
 }
 
-# A simple terminal chat client using the same OpenAI-compatible endpoint.
+# Terminal chat client with a live generation spinner and server timing metrics.
 try {
     $modelList = Invoke-RestMethod -Uri "$baseUrl/v1/models" -TimeoutSec 10
     $modelId = [string]$modelList.data[0].id
@@ -343,15 +346,20 @@ try {
 $messages = New-Object 'System.Collections.Generic.List[object]'
 $messages.Add(@{ role="system"; content="You are a helpful assistant." })
 Write-Host ""
-Write-Host "AMD Local Engine Chat" -ForegroundColor Cyan
-Write-Host "Type a message and press Enter. Commands: /clear, /status, /exit" -ForegroundColor Gray
-Write-Host "OpenAI endpoint: $baseUrl/v1 | Model: $modelId" -ForegroundColor DarkGray
+Write-Host "============================================================" -ForegroundColor DarkCyan
+Write-Host "  AMD LOCAL ENGINE" -ForegroundColor Cyan
+Write-Host "  Vulkan accelerated  |  Context: $Context  |  API: $Port" -ForegroundColor DarkGray
+Write-Host "============================================================" -ForegroundColor DarkCyan
+Write-Host "Model: $modelId" -ForegroundColor Gray
+Write-Host "Commands: /clear  /status  /exit" -ForegroundColor DarkGray
 while ($true) {
-    $prompt = Read-Host "You"
+    Write-Host ""
+    Write-Host "YOU" -ForegroundColor Cyan
+    $prompt = Read-Host "  >"
     if ([string]::IsNullOrWhiteSpace($prompt)) { continue }
     $command = $prompt.Trim().ToLowerInvariant()
     if ($command -eq "/exit" -or $command -eq "/quit") {
-        Write-Host "Chat closed. The API server remains running; use .\scripts\stop-ai.ps1 to stop it."
+        Write-Host "Chat closed. The API server remains running; use .\scripts\stop-ai.ps1 to stop it." -ForegroundColor DarkGray
         $global:LASTEXITCODE = 0
         return
     } elseif ($command -eq "/clear") {
@@ -366,13 +374,61 @@ while ($true) {
     }
     $messages.Add(@{ role="user"; content=$prompt })
     $request = @{ model=$modelId; messages=@($messages.ToArray()); temperature=0.7; stream=$false } | ConvertTo-Json -Depth 20
+    $job = Start-Job -ArgumentList $baseUrl,$ApiKey,$request -ScriptBlock {
+        param($url,$key,$body)
+        try {
+            $result = Invoke-RestMethod -Uri "$url/v1/chat/completions" -Method Post -Headers @{ Authorization="Bearer $key" } -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 600
+            ConvertTo-Json -InputObject $result -Depth 30 -Compress
+        } catch {
+            ConvertTo-Json -InputObject @{ __error=$_.Exception.Message } -Compress
+        }
+    }
+    $frames = @("|","/","-","\")
+    $frame = 0
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($job.State -eq "Running") {
+        $elapsed = [math]::Floor($watch.Elapsed.TotalSeconds)
+        Write-Host (([char]13).ToString() + "  {0} Generating response... {1}s" -f $frames[$frame % $frames.Count],$elapsed) -NoNewline -ForegroundColor DarkCyan
+        $frame++
+        Wait-Job -Job $job -Timeout 0.12 | Out-Null
+    }
+    $watch.Stop()
+    Write-Host (([char]13).ToString() + (" " * 52) + ([char]13).ToString()) -NoNewline
+    $jobText = Receive-Job -Job $job -ErrorAction SilentlyContinue | Out-String
+    Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
     try {
-        $response = Invoke-RestMethod -Uri "$baseUrl/v1/chat/completions" -Method Post -Headers @{ Authorization="Bearer $ApiKey" } -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($request)) -TimeoutSec 600
+        $response = ConvertFrom-Json -InputObject $jobText
+        if ($response.__error) { throw $response.__error }
         $answer = [string]$response.choices[0].message.content
         Write-Host ""
-        Write-Host "Assistant:" -ForegroundColor Green
+        Write-Host "ASSISTANT" -ForegroundColor Green
+        Write-Host "------------------------------------------------------------" -ForegroundColor DarkGray
         Write-Host $answer
-        Write-Host ""
+        Write-Host "------------------------------------------------------------" -ForegroundColor DarkGray
+
+        $timings = $response.timings
+        $promptTps = $null
+        $generationTps = $null
+        if ($timings) {
+            if ($timings.prompt_per_second) { $promptTps = [double]$timings.prompt_per_second }
+            if ($timings.predicted_per_second) { $generationTps = [double]$timings.predicted_per_second }
+        }
+        $promptTokens = 0
+        $generatedTokens = 0
+        if ($response.usage) {
+            $promptTokens = [int]$response.usage.prompt_tokens
+            $generatedTokens = [int]$response.usage.completion_tokens
+        }
+        if ($promptTokens -eq 0 -and $timings.prompt_n) { $promptTokens = [int]$timings.prompt_n }
+        if ($generatedTokens -eq 0 -and $timings.predicted_n) { $generatedTokens = [int]$timings.predicted_n }
+        $stats = @()
+        if ($null -ne $promptTps) { $stats += ("Prompt processing: {0:N1} tok/s" -f $promptTps) }
+        else { $stats += "Prompt processing: n/a" }
+        if ($null -ne $generationTps) { $stats += ("Generation: {0:N1} tok/s" -f $generationTps) }
+        else { $stats += "Generation: n/a" }
+        $stats += ("Tokens: {0} prompt / {1} generated" -f $promptTokens,$generatedTokens)
+        $stats += ("Elapsed: {0:N1}s" -f $watch.Elapsed.TotalSeconds)
+        Write-Host ("  " + ($stats -join "  |  ")) -ForegroundColor DarkCyan
         $messages.Add(@{ role="assistant"; content=$answer })
     } catch {
         Write-Warning "Chat request failed: $_"
