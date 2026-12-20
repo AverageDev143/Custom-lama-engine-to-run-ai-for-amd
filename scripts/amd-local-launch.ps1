@@ -412,6 +412,12 @@ while ($true) {
         if ($timings) {
             if ($timings.prompt_per_second) { $promptTps = [double]$timings.prompt_per_second }
             if ($timings.predicted_per_second) { $generationTps = [double]$timings.predicted_per_second }
+            if ($null -eq $promptTps -and $timings.prompt_ms -gt 0 -and $timings.prompt_n -gt 0) {
+                $promptTps = [double]$timings.prompt_n / ([double]$timings.prompt_ms / 1000.0)
+            }
+            if ($null -eq $generationTps -and $timings.predicted_ms -gt 0 -and $timings.predicted_n -gt 0) {
+                $generationTps = [double]$timings.predicted_n / ([double]$timings.predicted_ms / 1000.0)
+            }
         }
         $promptTokens = 0
         $generatedTokens = 0
@@ -422,9 +428,9 @@ while ($true) {
         if ($promptTokens -eq 0 -and $timings.prompt_n) { $promptTokens = [int]$timings.prompt_n }
         if ($generatedTokens -eq 0 -and $timings.predicted_n) { $generatedTokens = [int]$timings.predicted_n }
         $stats = @()
-        if ($null -ne $promptTps) { $stats += ("Prompt processing: {0:N1} tok/s" -f $promptTps) }
+        if ($null -ne $promptTps) { $stats += ("Prompt processing (prefill): {0:N1} tok/s" -f $promptTps) }
         else { $stats += "Prompt processing: n/a" }
-        if ($null -ne $generationTps) { $stats += ("Generation: {0:N1} tok/s" -f $generationTps) }
+        if ($null -ne $generationTps) { $stats += ("Generation (decode): {0:N1} tok/s" -f $generationTps) }
         else { $stats += "Generation: n/a" }
         $stats += ("Tokens: {0} prompt / {1} generated" -f $promptTokens,$generatedTokens)
         $stats += ("Elapsed: {0:N1}s" -f $watch.Elapsed.TotalSeconds)
