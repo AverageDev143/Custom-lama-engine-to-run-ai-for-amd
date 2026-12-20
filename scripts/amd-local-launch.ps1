@@ -171,17 +171,33 @@ Get-CimInstance Win32_VideoController | ForEach-Object {
     }
     Write-Host (" - {0} ({1})" -f $_.Name,$memoryDescription)
 }
+$stateRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI"
+New-Item -ItemType Directory -Force -Path $stateRoot | Out-Null
+$deviceLog = Join-Path $stateRoot "device-enumeration.log"
 Write-Host ""
 Write-Host "llama.cpp devices:"
-$deviceOutput = (& $ServerPath --list-devices 2>&1 | Out-String)
+$versionOutput = (& $ServerPath --version 2>&1 | Out-String)
+$versionExit = $LASTEXITCODE
+$deviceOutput = & $ServerPath --list-devices 2>&1
 $deviceExit = $LASTEXITCODE
-Write-Host $deviceOutput
+$deviceText = $deviceOutput | Out-String
+@(
+    "Server executable: $ServerPath"
+    "Version command exit: $versionExit"
+    "Version output:"
+    $versionOutput
+    "Device enumeration exit: $deviceExit"
+    "Device enumeration output:"
+    $deviceText
+) | Set-Content -LiteralPath $deviceLog -Encoding UTF8
+Write-Host $deviceText
+Write-Host "Device diagnostic log: $deviceLog" -ForegroundColor DarkGray
 if ($deviceExit -ne 0) {
     Write-Warning "llama.cpp device enumeration failed (exit $deviceExit). Continuing safely without automatic GPU offload."
     if ($GpuLayers -eq "auto") { $GpuLayers = "0" }
 }
 if ($GpuLayers -eq "auto") {
-    if ($deviceOutput -match '(?im)^\s*Vulkan[0-9]*:') {
+    if ($deviceText -match '(?im)^\s*Vulkan[0-9]*:') {
         $GpuLayers = "99"
         Write-Host "Vulkan backend detected; requesting GPU offload with memory fitting enabled." -ForegroundColor Green
     } else {
@@ -233,8 +249,6 @@ Write-Host ""
 # requests by other local processes; it is not intended as remote-network auth.
 if ([string]::IsNullOrWhiteSpace($ApiKey)) { throw "ApiKey cannot be empty." }
 $argsList += @("--api-key",$ApiKey)
-$stateRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI"
-New-Item -ItemType Directory -Force -Path $stateRoot | Out-Null
 $stdoutLog = Join-Path $stateRoot "server.stdout.log"
 $stderrLog = Join-Path $stateRoot "server.stderr.log"
 $pidFile = Join-Path $stateRoot "server.pid"
