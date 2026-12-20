@@ -31,6 +31,11 @@ if (-not $Model) {
     $jsonText = (& $pythonCommand.Exe @pythonArgs $scanner --format gguf --json) -join [Environment]::NewLine
     if ($LASTEXITCODE -ne 0) { throw "Local model discovery failed." }
     $models = @(ConvertFrom-Json -InputObject $jsonText)
+    # Windows PowerShell can preserve a JSON top-level array as one nested
+    # array object. Flatten it so each menu entry is a single model record.
+    while ($models.Count -eq 1 -and $models[0] -is [array]) {
+        $models = @($models[0])
+    }
     if ($models.Count -eq 0) { throw "No GGUF models found. Use -Model or set LOCAL_AI_MODEL_PATHS." }
     Write-Host "Discovered GGUF models:" -ForegroundColor Cyan
     for ($i=0; $i -lt $models.Count; $i++) {
