@@ -8,7 +8,7 @@ A Windows-first local inference runtime built on the [Unsloth llama.cpp fork](ht
 
 - Windows PowerShell launcher, local GGUF discovery, and interactive terminal chat.
 - Local OpenAI-compatible API with Hermes/client setup helper.
-- Available-RAM preflight and context-size reduction.
+- Available-RAM preflight, GPU-aware context sizing, and llama.cpp VRAM fitting.
 - Vulkan device enumeration and GPU layer offload.
 - Automatic speculative selection by measured decode throughput.
 - Optional model-specific MTP, DFlash, DSpark, EAGLE-3, LiliCorr, and simple draft candidates.
@@ -33,6 +33,8 @@ Launch with the short entry point (it discovers local GGUF models and prompts yo
 ~~~powershell
 .\run-ai.ps1
 ~~~
+
+The default context is 8192 tokens. With Vulkan detected, the launcher keeps that requested context and lets llama.cpp fit GPU layers to available device memory; CPU-only mode retains the conservative RAM-based context cap. Override with -Context when needed.
 
 Or select a model explicitly:
 
