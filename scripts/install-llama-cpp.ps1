@@ -10,7 +10,7 @@ $headers = @{ "User-Agent" = "AMD-Local-AI-Engine"; "Accept" = "application/vnd.
 Write-Host "Checking official llama.cpp release assets..." -ForegroundColor Cyan
 # The stable /releases/latest endpoint may contain only nightly-tag.txt.
 # Windows binaries are published on the rolling bNNNNN prerelease releases.
-$releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30" -Headers $headers)
+$releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100" -Headers $headers)
 $selectedRelease = $null
 $asset = $null
 $assetPattern = if ($Backend -eq "cpu") {
@@ -40,7 +40,9 @@ if (-not $asset -and $Backend -eq "auto") {
     }
 }
 if (-not $asset) {
-    throw "No compatible Windows x64 $Backend archive found in the 30 most recent llama.cpp releases. Check https://github.com/ggml-org/llama.cpp/releases."
+    $sampleNames = @($releases | ForEach-Object { $_.assets } | ForEach-Object { $_.name } | Where-Object { $_ -match 'win-(vulkan|cpu)-x64' } | Select-Object -First 12)
+    $diagnostic = if ($sampleNames.Count -gt 0) { $sampleNames -join ", " } else { "GitHub returned no Windows Vulkan/CPU x64 asset names." }
+    throw "No compatible Windows x64 $Backend archive found in the 100 most recent llama.cpp releases. Windows asset names seen: $diagnostic"
 }
 
 $releaseTag = [string]$selectedRelease.tag_name
