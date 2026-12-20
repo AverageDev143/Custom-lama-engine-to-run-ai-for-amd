@@ -446,9 +446,11 @@ if ($GpuLayers -eq "0") {
         $argsList += @("--n-gpu-layers",$GpuLayers)
         Write-Host ("Vulkan diagnostic: explicitly offloading {0} model layer(s)." -f $GpuLayers) -ForegroundColor Yellow
     }
-    # Keep the automatic fitter from silently collapsing the usable context.
-    # The requested value is a hard minimum; fail startup if it cannot fit.
-    $argsList += @("--fit-ctx","$Context")
+    # Set an explicit context ceiling as well as the fit minimum. Without
+    # --ctx-size, some Unsloth builds retain the model's very large metadata
+    # context and attempt an oversized KV allocation before fitting.
+    $argsList += @("--ctx-size","$Context","--fit-ctx","$Context")
+    Write-Host ("Vulkan context diagnostic: explicit ctx-size and fit minimum = {0:N0} tokens." -f $Context) -ForegroundColor Yellow
 }
 if (-not $NoMetrics) { $argsList += "--metrics" }
 
