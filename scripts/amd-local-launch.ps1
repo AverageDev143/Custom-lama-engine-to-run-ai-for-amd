@@ -312,11 +312,22 @@ if ($GpuLayers -eq "0" -and $Context -gt $preflightResult.recommended_context) {
     Write-Warning "CPU mode: reducing context from $Context to $($preflightResult.recommended_context) to protect system RAM."
     $Context = [int]$preflightResult.recommended_context
 }
+# Inkling-2-Mini uses a three-pass looped-layer graph. Recent upstream
+# reports show a sharp Vulkan compute-buffer jump at ubatch 29+ for this
+# architecture; keep its micro-batch at 28 and batch at 128. Other models
+# retain the higher-throughput defaults.
+$batchSize = 512
+$ubatchSize = 256
+if ([IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
+    $batchSize = 128
+    $ubatchSize = 28
+    Write-Host "Inkling-2-Mini profile: batch=128, ubatch=28 (Vulkan looped-graph memory workaround)." -ForegroundColor Yellow
+}
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
     "--parallel","$Parallel",
-    "--batch-size","512",
-    "--ubatch-size","256",
+    "--batch-size","$batchSize",
+    "--ubatch-size","$ubatchSize",
     "--fit","on",
     "--fit-target","$FitTargetMiB",
     "--host","127.0.0.1",
