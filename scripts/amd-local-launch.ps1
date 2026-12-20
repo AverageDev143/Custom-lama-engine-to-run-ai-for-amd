@@ -455,19 +455,31 @@ if ($supportsCacheTypeK -and $supportsCacheTypeV) {
 # DFlash2. Never auto-select the unrelated DFlash2 conversion. CPU-only mode
 # also skips speculation so it can be used as a clean model-load diagnostic.
 if ($SpecType -eq "none" -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
-    $draftRoots = @(
+    $draftRoots = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($root in @(
         (Join-Path $env:USERPROFILE ".lmstudio\models"),
-        (Join-Path $env:USERPROFILE ".cache\huggingface\hub"),
-        (Join-Path $env:LOCALAPPDATA "Unsloth")
-    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
-    $autoDraft = $null
-    foreach ($draftName in @("dspark-Inkling-2-Mini-Q8_0.gguf","dspark-Inkling-2-Mini-BF16.gguf")) {
-        foreach ($draftRoot in $draftRoots) {
-            $autoDraft = Get-ChildItem -LiteralPath $draftRoot -Filter $draftName -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($autoDraft) { break }
+        (Join-Path $env:USERPROFILE ".cache\lm-studio\models"),
+        (Join-Path $env:LOCALAPPDATA "Unsloth"),
+        (Join-Path $env:LOCALAPPDATA "AMDLocalAI\drafters"),
+        $env:HF_HUB_CACHE,
+        $(if ($env:HF_HOME) { Join-Path $env:HF_HOME "hub" } else { Join-Path $env:USERPROFILE ".cache\huggingface\hub" }),
+        $(if ($env:XDG_CACHE_HOME -and -not $env:HF_HOME -and -not $env:HF_HUB_CACHE) { Join-Path $env:XDG_CACHE_HOME "huggingface\hub" } else { $null })
+    )) {
+        if ($root -and (Test-Path -LiteralPath $root -PathType Container) -and -not $draftRoots.Contains([IO.Path]::GetFullPath($root))) {
+            [void]$draftRoots.Add([IO.Path]::GetFullPath($root))
         }
-        if ($autoDraft) { break }
     }
+    $autoDraft = $null
+    $draftMatches = @()
+    foreach ($draftRoot in $draftRoots) {
+        try {
+            $draftMatches += @(Get-ChildItem -LiteralPath $draftRoot -Filter "*.gguf" -File -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '(?i)^dspark[-_].*inkling|inkling.*dspark' })
+        } catch {}
+    }
+    $autoDraft = $draftMatches |
+        Sort-Object -Property @{ Expression = { if ($_.Name -match '(?i)_old') { 1 } else { 0 } } }, Name |
+        Select-Object -First 1
     if ($autoDraft) {
         $SpecType = "draft-dspark"
         $SpecDraftModel = $autoDraft.FullName
@@ -515,7 +527,7 @@ if ($SpecType -ne "none") {
             $argsList += @("--spec-draft-type-k",$KvCacheType,"--spec-draft-type-v",$KvCacheType)
         }
     }
-    if ($SpecType -eq "draft-dflash2" -or $SpecType -eq "draft-dflash") {
+    if ($SpecType -eq "draft-dflash2" -or $SpecType -eq "draft-dflash" -or $SpecType -eq "draft-dspark") {
         if ($supportsFlashAttention -and -not ($argsList -contains "--flash-attn")) { $argsList += @("--flash-attn","on") }
         if ($supportsJinja) { $argsList += "--jinja" }
     }
@@ -738,7 +750,7 @@ while ($true) {
         $selected = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
         Write-Host ("Selected {0}: batch={1}, ubatch={2}, decode={3:N2} tok/s, prefill={4:N2} tok/s" -f $selected.name,$selected.batch,$selected.ubatch,$selected.decode_tps,$selected.prefill_tps) -ForegroundColor Green
         Write-Host "Restarting chat with the selected profile..." -ForegroundColor Cyan
-        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
         return
     }
     $messages.Add(@{ role="user"; content=$prompt })
