@@ -54,7 +54,9 @@ foreach ($release in $releases) {
         $artifact = @($manifest.artifacts | Where-Object { $_.install_kind -eq $kind -and $assetMap.ContainsKey([string]$_.asset_name) } | Select-Object -First 1)
         if ($artifact.Count -eq 0) { continue }
         $assetName = [string]$artifact[0].asset_name
-        $hashEntry = $checksums.artifacts.PSObject.Properties[$assetName].Value
+        $hashProperty = $checksums.artifacts.PSObject.Properties[$assetName]
+        if (-not $hashProperty) { continue }
+        $hashEntry = $hashProperty.Value
         if (-not $hashEntry -or [string]$hashEntry.sha256 -notmatch '^[0-9a-fA-F]{64}$') { continue }
         $chosen = $release
         $chosenAsset = $assetMap[$assetName]
