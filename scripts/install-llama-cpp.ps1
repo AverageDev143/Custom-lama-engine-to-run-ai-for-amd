@@ -14,9 +14,9 @@ $releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llam
 $selectedRelease = $null
 $asset = $null
 $assetPattern = if ($Backend -eq "cpu") {
-    '^llama-bin-win-cpu-x64\.zip$'
+    '^llama-(?:b[0-9]+-)?bin-win-cpu-x64\.zip$'
 } else {
-    '^llama-bin-win-vulkan-x64\.zip$'
+    '^llama-(?:b[0-9]+-)?bin-win-vulkan-x64\.zip$'
 }
 
 foreach ($candidate in $releases) {
@@ -31,7 +31,7 @@ foreach ($candidate in $releases) {
 if (-not $asset -and $Backend -eq "auto") {
     Write-Warning "No Windows x64 Vulkan archive found in recent releases; looking for the CPU build."
     foreach ($candidate in $releases) {
-        $candidateAsset = @($candidate.assets | Where-Object { $_.name -match '^llama-bin-win-cpu-x64\.zip$' } | Select-Object -First 1)
+        $candidateAsset = @($candidate.assets | Where-Object { $_.name -match '^llama-(?:b[0-9]+-)?bin-win-cpu-x64\.zip$' } | Select-Object -First 1)
         if ($candidateAsset.Count -gt 0) {
             $selectedRelease = $candidate
             $asset = $candidateAsset[0]
