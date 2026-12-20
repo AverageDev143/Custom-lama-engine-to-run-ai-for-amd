@@ -130,11 +130,21 @@ if (-not $ServerPath) {
     )
     $ServerPath = $candidates | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
     if (-not $ServerPath) {
+        # Versioned installs live below .runtime\\llama.cpp\\<build-tag>, not
+        # necessarily in a fixed "current" directory. Search the private tree first.
+        $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object -Property FullName -Descending | Select-Object -First 1
+        if ($privateServer) { $ServerPath = $privateServer.FullName }
+    }
+    if (-not $ServerPath) {
         $installer = Join-Path $PSScriptRoot "install-llama-cpp.ps1"
         if (-not (Test-Path $installer -PathType Leaf)) { throw "Private llama.cpp installer not found: $installer" }
-        $installOutput = & $installer -Backend auto
-        $ServerPath = @($installOutput | Where-Object { $_ -is [string] -and (Test-Path $_ -PathType Leaf) } | Select-Object -Last 1)
-        if ($ServerPath.Count -gt 0) { $ServerPath = $ServerPath[0] } else { $ServerPath = $null }
+        # The installer may emit status text as well as its path. Do not trust
+        # pipeline output; verify the installed executable directly on disk.
+        & $installer -Backend auto
+        $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object -Property FullName -Descending | Select-Object -First 1
+        if ($privateServer) { $ServerPath = $privateServer.FullName }
     }
 }
 if (-not $ServerPath -or -not (Test-Path $ServerPath -PathType Leaf)) { throw "llama-server.exe is unavailable. Re-run to install the private runtime, or pass -ServerPath explicitly." }
