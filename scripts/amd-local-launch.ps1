@@ -281,7 +281,6 @@ if (-not $ServerPath) {
             throw "Official llama.cpp v1.2.0 Vulkan installer not found: $installer"
         }
         & $installer
-        if ($LASTEXITCODE -ne 0) { throw "Official llama.cpp v1.2.0 Vulkan installation failed." }
     }
 }
 if (-not $ServerPath -or -not (Test-Path $ServerPath -PathType Leaf)) { throw "llama-server.exe is unavailable. Re-run to install the private runtime, or pass -ServerPath explicitly." }
