@@ -8,7 +8,7 @@ A Windows-first local inference runtime built on the [Unsloth llama.cpp fork](ht
 
 - Windows PowerShell launcher, local GGUF discovery, and interactive terminal chat.
 - Local OpenAI-compatible API with Hermes/client setup helper.
-- Available-RAM preflight, GPU-aware context sizing, and llama.cpp VRAM fitting.
+- Available-RAM preflight, adaptive context startup, and a 7 GiB Vulkan allocation budget through llama.cpp memory fitting.
 - Vulkan device enumeration and GPU layer offload.
 - Automatic speculative selection by measured decode throughput.
 - Optional model-specific MTP, DFlash, DSpark, EAGLE-3, LiliCorr, and simple draft candidates.
@@ -34,7 +34,7 @@ Launch with the short entry point (it discovers local GGUF models and prompts yo
 .\run-ai.ps1
 ~~~
 
-The default context is 8192 tokens. With Vulkan detected, the launcher keeps that requested context and lets llama.cpp fit GPU layers to available device memory; CPU-only mode retains the conservative RAM-based context cap. Override with -Context when needed.
+The default Vulkan context ceiling is 65,536 tokens. The launcher tries descending context sizes at startup and keeps the largest one that initializes successfully. It parses the Vulkan device heap and computes a `--fit-target` reserve so llama.cpp memory fitting is limited to a maximum 7,168 MiB (7 GiB) reported GPU allocation budget. If heap telemetry cannot be parsed, it disables GPU offload rather than claiming the cap is enforced. CPU-only mode retains the conservative RAM-based context cap. Override the ceiling with `-Context`; lower `-MaxGpuUsageMiB` for a larger safety margin.
 
 Or select a model explicitly:
 
@@ -78,7 +78,7 @@ Supported external types: draft-simple, draft-eagle3, draft-dflash, draft-dflash
 
 ### Memory limits
 
-- Target-model preflight retains its 2.5 GiB available-RAM floor and context reduction.
+- Target-model preflight retains its 2.5 GiB available-RAM floor. Vulkan startup tries progressively smaller context sizes until the server initializes; CPU-only mode retains the RAM-based context reduction.
 - Before loading a separate draft, the selector requires the target and draft file sizes plus a 3 GiB free-RAM reserve. This is a screening heuristic, not an exact resident-memory estimate.
 - llama.cpp memory fitting remains enabled for every candidate.
 - Windows Vulkan drivers do not expose consistent per-process free-VRAM telemetry. Startup and benchmark failures are rejected, but no software layer can guarantee that a driver will never reset.
