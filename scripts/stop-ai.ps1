@@ -10,6 +10,9 @@ if (-not [int]::TryParse((Get-Content -LiteralPath $pidFile -Raw).Trim(),[ref]$s
 }
 $process = Get-Process -Id $serverPid -ErrorAction SilentlyContinue
 if ($process) {
+    if ($process.ProcessName -ne "llama-server") {
+        throw "Saved PID $serverPid now belongs to '$($process.ProcessName)', not llama-server. Refusing to stop it."
+    }
     Stop-Process -Id $serverPid -Force
     Write-Host "Stopped AMD Local AI server (PID $serverPid)." -ForegroundColor Green
 } else {
