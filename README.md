@@ -15,7 +15,7 @@ A Windows-first local inference runtime built on [llama.cpp](https://github.com/
 
 ## Windows 11 quick start
 
-Requirements: PowerShell 5.1+, Python 3, internet access for the first runtime install, and a compatible AMD Vulkan driver for GPU offload. The launcher automatically downloads the official Windows x64 Vulkan llama.cpp release into this checkout's `.runtime/llama.cpp/` folder, falling back to the CPU archive if needed.
+Requirements: PowerShell 5.1+, Python 3, internet access for the first runtime install, and a compatible AMD Vulkan driver for GPU offload. The launcher checks recent official llama.cpp releases for the Windows x64 Vulkan asset (the stable release endpoint may not contain Windows binaries), downloads it into this checkout's `.runtime/llama.cpp/` folder, and falls back to the Windows x64 CPU archive if needed. When GitHub supplies an asset SHA-256 digest, the installer verifies it before extraction.
 
 Build from a Visual Studio 2022 Developer PowerShell with CMake and Vulkan SDK:
 
