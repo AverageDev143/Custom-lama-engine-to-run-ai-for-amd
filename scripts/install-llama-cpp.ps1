@@ -15,7 +15,7 @@ if (-not $asset -and $Backend -ne "vulkan") { $asset = $assets | Where-Object { 
 if (-not $asset) { throw "No compatible Windows x64 $Backend archive found in the latest stable llama.cpp release." }
 $installDir = Join-Path $runtimeRoot ([string]$release.tag_name)
 $existing = Get-ChildItem -Path $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($existing) { Write-Host ("Using project-local llama.cpp {0}" -f $release.tag_name) -ForegroundColor Green; Write-Output $existing.FullName; exit 0 }
+if ($existing) { Write-Host ("Using project-local llama.cpp {0}" -f $release.tag_name) -ForegroundColor Green; Write-Output $existing.FullName; return }
 $tempZip = Join-Path $env:TEMP ("amd-local-llama-" + [guid]::NewGuid().ToString("N") + ".zip")
 $tempDir = Join-Path $runtimeRoot (".install-" + [guid]::NewGuid().ToString("N"))
 try {
