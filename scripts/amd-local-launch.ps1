@@ -12,7 +12,8 @@ param(
     [ValidateRange(1024,65536)][int]$MaxGpuUsageMiB = 7168,
     [ValidatePattern('^(auto|[0-9]+)$')][string]$GpuLayers = "auto",
     [ValidateSet("none","auto","draft-mtp","draft-simple","draft-eagle3","draft-dflash","draft-dflash2","draft-dspark","draft-lilicorr","ngram-cache","ngram-simple","ngram-map-k","ngram-map-k4v","ngram-mod")][string]$SpecType = "none",
-    [ValidateRange(1,64)][int]$SpecDraftNMax = 3,
+    [ValidateRange(1,64)][int]$SpecDraftNMax = 7,
+    [ValidateSet("f16","bf16","q8_0","q4_0","q4_1","iq4_nl","q5_0","q5_1")][string]$KvCacheType = "q4_0",
     [string]$SpecDraftModel,
     [switch]$AllowLowMemory,
     [switch]$NoMoeCacheFit,
@@ -414,6 +415,45 @@ finally {
 $supportsMoeCacheFit = $helpOutput -match '(?m)--moe-cache-fit'
 $supportsMoeCacheCpuShare = $helpOutput -match '(?m)--moe-cache-cpu-share'
 $supportsLazyMode = $helpOutput -match '(?m)--lazy-mode'
+$supportsCacheTypeK = $helpOutput -match '(?m)--cache-type-k'
+$supportsCacheTypeV = $helpOutput -match '(?m)--cache-type-v'
+$supportsDraftCacheTypeK = $helpOutput -match '(?m)--spec-draft-type-k'
+$supportsDraftCacheTypeV = $helpOutput -match '(?m)--spec-draft-type-v'
+$supportsFlashAttention = $helpOutput -match '(?m)--flash-attn'
+$supportsJinja = $helpOutput -match '(?m)--jinja'
+
+# Quantize both target KV tensors when this runtime exposes the options.
+# Q4_0 substantially reduces long-context KV memory; some backend/build
+# combinations may reject it, so only pass flags advertised by this binary.
+if ($supportsCacheTypeK -and $supportsCacheTypeV) {
+    $argsList += @("--cache-type-k",$KvCacheType,"--cache-type-v",$KvCacheType)
+    Write-Host ("KV cache quantization: K={0}, V={0}." -f $KvCacheType) -ForegroundColor Green
+} else {
+    Write-Warning "This llama.cpp build does not advertise both KV cache type flags; keeping its default cache precision."
+}
+
+# For Inkling-2-Mini, automatically try the matching DFlash2 adapter when it
+# exists in the standard LM Studio model store. An explicit -SpecType/-SpecDraftModel
+# always takes precedence. The startup inference smoke test validates compatibility.
+if ($SpecType -eq "none" -and [IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
+    $draftRoots = @(
+        (Join-Path $env:USERPROFILE ".lmstudio\models"),
+        (Join-Path $env:USERPROFILE ".cache\huggingface\hub"),
+        (Join-Path $env:LOCALAPPDATA "Unsloth")
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
+    $autoDraft = $null
+    foreach ($draftRoot in $draftRoots) {
+        $autoDraft = Get-ChildItem -LiteralPath $draftRoot -Filter "Inkling-2-Mini-DFlash2-BF16.gguf" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($autoDraft) { break }
+    }
+    if ($autoDraft) {
+        $SpecType = "draft-dflash2"
+        $SpecDraftModel = $autoDraft.FullName
+        Write-Host ("Auto-enabled Inkling DFlash2 draft: {0}" -f $SpecDraftModel) -ForegroundColor Cyan
+    } else {
+        Write-Host "Inkling DFlash2 adapter was not found in the standard model folders; using normal decoding." -ForegroundColor DarkGray
+    }
+}
 
 if (-not $NoMoeCacheFit) {
     if ($supportsMoeCacheFit) {
@@ -449,6 +489,13 @@ if ($SpecType -ne "none") {
     if ($SpecDraftModel) {
         if (-not (Test-Path $SpecDraftModel -PathType Leaf)) { throw "Speculative draft model not found: $SpecDraftModel" }
         $argsList += @("--spec-draft-model",(Resolve-Path $SpecDraftModel).Path)
+        if ($supportsDraftCacheTypeK -and $supportsDraftCacheTypeV) {
+            $argsList += @("--spec-draft-type-k",$KvCacheType,"--spec-draft-type-v",$KvCacheType)
+        }
+    }
+    if ($SpecType -eq "draft-dflash2" -or $SpecType -eq "draft-dflash") {
+        if ($supportsFlashAttention) { $argsList += @("--flash-attn","on") }
+        if ($supportsJinja) { $argsList += "--jinja" }
     }
     Write-Host ("Speculative decoding: {0} (max draft tokens: {1})" -f $SpecType,$SpecDraftNMax) -ForegroundColor Cyan
 } elseif ($SpecDraftModel) {
