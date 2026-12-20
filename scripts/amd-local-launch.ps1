@@ -17,6 +17,7 @@ param(
     [switch]$NoMoeCacheFit,
     [switch]$NoLazyLoading,
     [switch]$NoMetrics,
+    [switch]$CpuOnly,
     [Parameter(ValueFromRemainingArguments=$true)][string[]]$ExtraArgs
 )
 $ErrorActionPreference = "Stop"
@@ -302,6 +303,10 @@ if ($GpuLayers -ne "0") {
         }
     }
 }
+if ($CpuOnly) {
+    $GpuLayers = "0"
+    Write-Host "CPU-only mode explicitly requested; Vulkan GPU offload is disabled." -ForegroundColor Yellow
+}
 if ($GpuLayers -eq "0" -and $Context -gt $preflightResult.recommended_context) {
     Write-Warning "CPU mode: reducing context from $Context to $($preflightResult.recommended_context) to protect system RAM."
     $Context = [int]$preflightResult.recommended_context
@@ -464,7 +469,7 @@ $messages.Add(@{ role="system"; content="You are a helpful assistant." })
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor DarkCyan
 Write-Host "  AMD LOCAL ENGINE" -ForegroundColor Cyan
-Write-Host ("  Vulkan accelerated  |  Context: {0}  |  API: {1}" -f $(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$Port) -ForegroundColor DarkGray
+Write-Host ("  {0}  |  Context: {1}  |  API: {2}" -f $(if ($GpuLayers -eq "0") { "CPU inference" } else { "Vulkan accelerated" }),$(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$Port) -ForegroundColor DarkGray
 Write-Host "============================================================" -ForegroundColor DarkCyan
 Write-Host "Model: $modelId" -ForegroundColor Gray
 Write-Host "Commands: /clear  /status  /exit" -ForegroundColor DarkGray
