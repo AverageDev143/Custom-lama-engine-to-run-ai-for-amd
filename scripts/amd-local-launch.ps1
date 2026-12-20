@@ -15,7 +15,7 @@ param(
     [ValidateRange(1,64)][int]$SpecDraftNMax = 7,
     [ValidateRange(0,2048)][int]$BatchSizeOverride = 0,
     [ValidateRange(0,2048)][int]$UbatchSizeOverride = 0,
-    [ValidateSet("f16","bf16","q8_0","q4_0","q4_1","iq4_nl","q5_0","q5_1")][string]$KvCacheType = "q4_0",
+    [ValidateSet("f16","bf16","q8_0","q4_0","q4_1","iq4_nl","q5_0","q5_1")][string]$KvCacheType = "f16",
     [string]$SpecDraftModel,
     [switch]$AllowLowMemory,
     [switch]$NoMoeCacheFit,
@@ -430,17 +430,18 @@ $supportsDraftCacheTypeV = $helpOutput -match '(?m)--spec-draft-type-v'
 $supportsFlashAttention = $helpOutput -match '(?m)--flash-attn'
 $supportsJinja = $helpOutput -match '(?m)--jinja'
 
-# Quantize both target KV tensors when this runtime exposes the options.
-# Q4_0 substantially reduces long-context KV memory; some backend/build
-# combinations may reject it, so only pass flags advertised by this binary.
+# Keep Flash Attention enabled independently of KV-cache precision.
+# Start with F16 K/V for the Vega WX 8200 compatibility test; quantized KV
+# formats can be opted into later after a stable baseline is established.
+if ($supportsFlashAttention) {
+    $argsList += @("--flash-attn","on")
+    Write-Host "Flash Attention: enabled." -ForegroundColor Green
+} else {
+    Write-Warning "This llama.cpp build does not advertise Flash Attention."
+}
 if ($supportsCacheTypeK -and $supportsCacheTypeV) {
-    if ($KvCacheType -eq "f16" -or $supportsFlashAttention) {
-        $argsList += @("--cache-type-k",$KvCacheType,"--cache-type-v",$KvCacheType)
-        if ($KvCacheType -ne "f16") { $argsList += @("--flash-attn","on") }
-        Write-Host ("KV cache quantization: K={0}, V={0}{1}." -f $KvCacheType,$(if ($KvCacheType -ne "f16") { " with Flash Attention" } else { "" })) -ForegroundColor Green
-    } else {
-        Write-Warning "Quantized V cache requires Flash Attention, which this build does not advertise. Keeping the default F16 KV cache."
-    }
+    $argsList += @("--cache-type-k",$KvCacheType,"--cache-type-v",$KvCacheType)
+    Write-Host ("KV cache precision: K={0}, V={0}." -f $KvCacheType) -ForegroundColor Green
 } else {
     Write-Warning "This llama.cpp build does not advertise both KV cache type flags; keeping its default cache precision."
 }
