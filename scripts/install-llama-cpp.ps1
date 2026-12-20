@@ -58,7 +58,7 @@ $installDir = Join-Path $runtimeRoot $releaseTag
 $existing = Get-ChildItem -Path $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 # One-time migration from older project-local ZIP installs.
 if (-not $existing -and (Test-Path $legacyRoot)) {
-    $legacyServer = Get-ChildItem -Path $legacyRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match ("[\\\\/]" + [regex]::Escape($releaseTag) + "[\\\\/]") } | Select-Object -First 1
+    $legacyServer = Get-ChildItem -Path $legacyRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName.Contains([IO.Path]::DirectorySeparatorChar + $releaseTag + [IO.Path]::DirectorySeparatorChar) } | Select-Object -First 1
     if ($legacyServer) {
         New-Item -ItemType Directory -Force -Path $installDir | Out-Null
         Copy-Item -Path (Join-Path $legacyServer.Directory.FullName "*") -Destination $installDir -Recurse -Force
