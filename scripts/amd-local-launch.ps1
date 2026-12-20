@@ -366,12 +366,12 @@ if ($GpuLayers -eq "0" -and $Context -gt $preflightResult.recommended_context) {
 $batchSize = 512
 $ubatchSize = 256
 if ([IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
-    # This device still reports a graph-compute failure at n_batch=512 even
-    # with ubatch=128. Start with a smaller full batch as a conservative
-    # baseline; raise it only after a successful prompt-processing test.
-    $batchSize = 128
-    $ubatchSize = 64
-    Write-Host "Inkling-2-Mini profile: batch=128, ubatch=64 (conservative Vulkan compute profile)." -ForegroundColor Green
+    # Raise the full batch and micro-batch in measured steps to recover prompt
+    # prefill throughput without jumping straight back to the most aggressive
+    # 512/512 profile that previously triggered Vulkan graph-compute failures.
+    $batchSize = 256
+    $ubatchSize = 128
+    Write-Host "Inkling-2-Mini profile: batch=256, ubatch=128 (balanced Vulkan prefill profile)." -ForegroundColor Green
 }
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
@@ -537,8 +537,28 @@ try {
 } catch {
     Write-Warning "Could not query /v1/models; using the selected GGUF filename as the model ID. $($_.Exception.Message)"
 }
+# Ask llama-server for the live slot configuration first. This reports the
+# context actually allocated after Vulkan memory fitting, rather than relying
+# on a startup log line whose wording/order can vary between builds.
 $actualContext = $null
-for ($contextAttempt = 0; $contextAttempt -lt 10 -and -not $actualContext; $contextAttempt++) {
+for ($contextAttempt = 0; $contextAttempt -lt 15 -and -not $actualContext; $contextAttempt++) {
+    try {
+        $slotInfo = Invoke-RestMethod -Uri "$baseUrl/slots" -Headers @{ Authorization = "Bearer $ApiKey" } -TimeoutSec 3 -ErrorAction Stop
+        $slotItems = @($slotInfo)
+        foreach ($slot in $slotItems) {
+            $slotContext = 0
+            if ($null -ne $slot.n_ctx -and [int]::TryParse([string]$slot.n_ctx,[ref]$slotContext) -and $slotContext -gt 0) {
+                $actualContext = $slotContext
+                break
+            }
+        }
+    } catch {
+        # Keep trying briefly while the server finishes initializing its slots.
+    }
+    if (-not $actualContext) { Start-Sleep -Milliseconds 400 }
+}
+# Fallback for builds that do not expose n_ctx through GET /slots.
+if (-not $actualContext) {
     foreach ($logPath in @($stdoutLog,$stderrLog)) {
         if (Test-Path -LiteralPath $logPath) {
             # PowerShell 5.1 can return $null when a redirected log is empty
@@ -557,7 +577,6 @@ for ($contextAttempt = 0; $contextAttempt -lt 10 -and -not $actualContext; $cont
             }
         }
     }
-    if (-not $actualContext) { Start-Sleep -Milliseconds 300 }
 }
 if ($actualContext) { $contextDisplay = "{0:N0}" -f $actualContext }
 elseif ($GpuLayers -eq "0") { $contextDisplay = "{0:N0} (requested)" -f $Context }
