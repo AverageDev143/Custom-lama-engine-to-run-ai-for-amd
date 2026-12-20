@@ -796,11 +796,11 @@ try {
 $messages = New-Object 'System.Collections.Generic.List[object]'
 $messages.Add(@{ role="system"; content="You are a helpful assistant." })
 Write-Host ""
-Write-Host ("  " + ([char]0x2554) + ("═" * 58) + ([char]0x2557)) -ForegroundColor DarkCyan
-Write-Host ("  " + ([char]0x2551) + "  AMD LOCAL  " + ([char]0x2500) + "  INFERENCE SESSION".PadRight(46) + ([char]0x2551)) -ForegroundColor Cyan
-Write-Host ("  " + ([char]0x2551) + (" " * 58) + ([char]0x2551)) -ForegroundColor DarkCyan
-Write-Host ("  " + ([char]0x2551) + ("  {0}  |  Context: {1}  |  API: {2}" -f $(if ($GpuLayers -eq "0") { "CPU" } else { "VULKAN" }),$contextDisplay,$Port).PadRight(58) + ([char]0x2551)) -ForegroundColor Gray
-Write-Host ("  " + ([char]0x255A) + ("═" * 58) + ([char]0x255D)) -ForegroundColor DarkCyan
+Write-Host ("  +" + ("-" * 58) + "+") -ForegroundColor DarkCyan
+Write-Host ("  |  AMD LOCAL  -  INFERENCE SESSION".PadRight(62) + "|") -ForegroundColor Cyan
+Write-Host ("  |" + (" " * 58) + "|") -ForegroundColor DarkCyan
+Write-Host ("  |  {0}  |  Context: {1}  |  API: {2}" -f $(if ($GpuLayers -eq "0") { "CPU" } else { "VULKAN" }),$contextDisplay,$Port).PadRight(62) + "|" -ForegroundColor Gray
+Write-Host ("  +" + ("-" * 58) + "+") -ForegroundColor DarkCyan
 Write-Host ("  MODEL  ") -NoNewline -ForegroundColor DarkGray
 Write-Host $modelFileName -ForegroundColor White
 Write-Host ("  API ID ") -NoNewline -ForegroundColor DarkGray
@@ -873,8 +873,8 @@ while ($true) {
     }
     # Animated inference HUD: compact terminal-native motion, no extra
     # dependencies, and no changes to request timing or model execution.
-    $frames = @([char]0x280B,[char]0x2819,[char]0x2839,[char]0x2838,[char]0x283C,[char]0x2834,[char]0x2826,[char]0x2827,[char]0x2807,[char]0x280F)
-    $wave = @([char]0x2581,[char]0x2583,[char]0x2585,[char]0x2587,[char]0x2588,[char]0x2586,[char]0x2584,[char]0x2582)
+    $frames = @("|","/","-","\")
+    $wave = @(".","o","O","o")
     $frame = 0
     $watch = [Diagnostics.Stopwatch]::StartNew()
     Write-Host ""
@@ -901,7 +901,7 @@ while ($true) {
         $answer = [string]$response.choices[0].message.content
         Write-Host ""
         Write-Host ""
-        Write-Host ("  {0} " -f ([char]0x2736)) -NoNewline -ForegroundColor Cyan
+        Write-Host "  * " -NoNewline -ForegroundColor Cyan
         Write-Host "Assistant" -ForegroundColor White
         Write-Host ""
         # Plain response text keeps code and Markdown-like output readable.
@@ -937,7 +937,7 @@ while ($true) {
         $stats += ("Elapsed: {0:N1}s" -f $watch.Elapsed.TotalSeconds)
         Write-Host ""
         Write-Host ""
-        Write-Host "  ── Performance ────────────────────────────────────────" -ForegroundColor DarkGray
+        Write-Host "  -- Performance ----------------------------------------" -ForegroundColor DarkGray
         Write-Host "  Prefill " -NoNewline -ForegroundColor DarkGray
         if ($null -ne $promptTps) { Write-Host ("{0:N1} tok/s" -f $promptTps) -NoNewline -ForegroundColor Cyan }
         else { Write-Host "n/a" -NoNewline -ForegroundColor DarkGray }
