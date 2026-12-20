@@ -437,26 +437,29 @@ if ($supportsCacheTypeK -and $supportsCacheTypeV) {
     Write-Warning "This llama.cpp build does not advertise both KV cache type flags; keeping its default cache precision."
 }
 
-# For Inkling-2-Mini, automatically try the matching DFlash2 adapter when it
-# exists in the standard LM Studio model store. An explicit -SpecType/-SpecDraftModel
-# always takes precedence. The startup inference smoke test validates compatibility.
-if ($SpecType -eq "none" -and [IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
+# Inkling-2-Mini's published native speculative drafter is DSpark, not
+# DFlash2. Never auto-select the unrelated DFlash2 conversion. CPU-only mode
+# also skips speculation so it can be used as a clean model-load diagnostic.
+if ($SpecType -eq "none" -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
     $draftRoots = @(
         (Join-Path $env:USERPROFILE ".lmstudio\models"),
         (Join-Path $env:USERPROFILE ".cache\huggingface\hub"),
         (Join-Path $env:LOCALAPPDATA "Unsloth")
     ) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
     $autoDraft = $null
-    foreach ($draftRoot in $draftRoots) {
-        $autoDraft = Get-ChildItem -LiteralPath $draftRoot -Filter "Inkling-2-Mini-DFlash2-BF16.gguf" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    foreach ($draftName in @("dspark-Inkling-2-Mini-Q8_0.gguf","dspark-Inkling-2-Mini-BF16.gguf")) {
+        foreach ($draftRoot in $draftRoots) {
+            $autoDraft = Get-ChildItem -LiteralPath $draftRoot -Filter $draftName -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($autoDraft) { break }
+        }
         if ($autoDraft) { break }
     }
     if ($autoDraft) {
-        $SpecType = "draft-dflash2"
+        $SpecType = "draft-dspark"
         $SpecDraftModel = $autoDraft.FullName
-        Write-Host ("Auto-enabled Inkling DFlash2 draft: {0}" -f $SpecDraftModel) -ForegroundColor Cyan
+        Write-Host ("Auto-enabled native Inkling DSpark draft: {0}" -f $SpecDraftModel) -ForegroundColor Cyan
     } else {
-        Write-Host "Inkling DFlash2 adapter was not found in the standard model folders; using normal decoding." -ForegroundColor DarkGray
+        Write-Host "Official Inkling DSpark Q8_0/BF16 draft was not found; using normal decoding." -ForegroundColor DarkGray
     }
 }
 
