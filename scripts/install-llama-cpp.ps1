@@ -7,28 +7,6 @@ $ErrorActionPreference = "Stop"
 $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\unsloth"
 New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
 
-function Get-AuthenticodeInventory([string]$Root) {
-    @(Get-ChildItem -LiteralPath $Root -Recurse -File | Where-Object { $_.Extension -in @(".exe",".dll") } | ForEach-Object {
-        $sig = Get-AuthenticodeSignature -LiteralPath $_.FullName
-        [PSCustomObject]@{ Path=$_.FullName; Status=[string]$sig.Status; Signer=if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { "" } }
-    })
-}
-function Test-SmartAppControlEnforcement {
-    try {
-        $v = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy" -Name "VerifiedAndReputablePolicyState" -ErrorAction Stop).VerifiedAndReputablePolicyState
-        return ([int]$v -eq 1)
-    } catch { return $false }
-}
-function Assert-RuntimeSignatures([string]$Root) {
-    if (-not (Test-SmartAppControlEnforcement)) { return }
-    $inventory = @(Get-AuthenticodeInventory -Root $Root)
-    $bad = @($inventory | Where-Object { $_.Status -ne "Valid" })
-    if ($bad.Count -gt 0) {
-        $examples = ($bad | Select-Object -First 8 | ForEach-Object { "$($_.Status): $([IO.Path]::GetFileName($_.Path))" }) -join "; "
-        throw "Smart App Control is enforcing. The Unsloth runtime contains EXE/DLL files Windows does not report as Authenticode-valid: $examples. The engine stopped before loading them. No Windows security settings were changed."
-    }
-}
-
 # Pin official Unsloth Windows x64 assets and their GitHub-published SHA-256 digests.
 $tag = "b13171-mix-ed41b12"
 if ($Backend -eq "cpu") {
@@ -44,10 +22,10 @@ $chosenAsset = [PSCustomObject]@{
     browser_download_url = $downloadUrl
     size = if ($Backend -eq "cpu") { 20464202 } else { 27358908 }
 }
-$installDir = Join-Path $runtimeRoot $tag
+$selectedBackend = if ($Backend -eq "cpu") { "cpu" } else { "vulkan" }
+$installDir = Join-Path (Join-Path $runtimeRoot $tag) $selectedBackend
 $existing = Get-ChildItem -LiteralPath $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($existing) {
-    Assert-RuntimeSignatures -Root $existing.Directory.FullName
     Write-Host "Using cached Unsloth llama.cpp $tag" -ForegroundColor Green
     Write-Output $existing.FullName
     return
@@ -71,7 +49,6 @@ try {
     Copy-Item -Path (Join-Path $server.Directory.FullName "*") -Destination $installDir -Recurse -Force
     $installed = Get-ChildItem -LiteralPath $installDir -Filter "llama-server.exe" -File -Recurse | Select-Object -First 1
     if (-not $installed) { throw "Unsloth runtime extraction completed but llama-server.exe is missing." }
-    Assert-RuntimeSignatures -Root $installed.Directory.FullName
     Write-Host ("Installed Unsloth llama.cpp {0} ({1})" -f $tag,$chosenAsset.name) -ForegroundColor Green
     Write-Output $installed.FullName
 }
