@@ -271,34 +271,17 @@ if ($preflightResult.risk -eq "high") {
 # context cap is applied later only if the launcher must use CPU inference.
 Write-Host ("Preflight: {0} GiB model; {1} GiB RAM available; risk={2}" -f $preflightResult.model_size_gib,$preflightResult.available_ram_gib,$preflightResult.risk) -ForegroundColor Cyan
 if (-not $ServerPath) {
-    # Prefer this project's own runtime and build outputs. Never borrow a
-    # globally installed server that may belong to LM Studio or another app.
-    $runtimeRoot = Join-Path $env:LOCALAPPDATA ("AMDLocalAI\llama.cpp\" + $RuntimeChannel)
-    $candidates = @(
-        (Join-Path $runtimeRoot "current\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\Release\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\RelWithDebInfo\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\Release\llama-server.exe")
-    )
-    $ServerPath = $candidates | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
-    if (-not $ServerPath) {
-        # Versioned installs live below .runtime\\llama.cpp\\<build-tag>, not
-        # necessarily in a fixed "current" directory. Search the private tree first.
-        $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
-            Sort-Object -Property FullName -Descending | Select-Object -First 1
-        if ($privateServer) { $ServerPath = $privateServer.FullName }
-    }
-    if (-not $ServerPath) {
+    # The project now has one runtime only: the pinned official upstream
+    # llama.cpp v1.2.0 Vulkan build. Never select stale local builds or forks.
+    $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\upstream\v1.2.0\vulkan"
+    $ServerPath = Join-Path $runtimeRoot "llama-server.exe"
+    if (-not (Test-Path -LiteralPath $ServerPath -PathType Leaf)) {
         $installer = Join-Path $PSScriptRoot "install-llama-cpp.ps1"
-        if (-not (Test-Path $installer -PathType Leaf)) { throw "Private llama.cpp installer not found: $installer" }
-        # The installer may emit status text as well as its path. Do not trust
-        # pipeline output; verify the installed executable directly on disk.
+        if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+            throw "Official llama.cpp v1.2.0 Vulkan installer not found: $installer"
+        }
         & $installer
-        $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
-            Sort-Object -Property FullName -Descending | Select-Object -First 1
-        if ($privateServer) { $ServerPath = $privateServer.FullName }
+        if ($LASTEXITCODE -ne 0) { throw "Official llama.cpp v1.2.0 Vulkan installation failed." }
     }
 }
 if (-not $ServerPath -or -not (Test-Path $ServerPath -PathType Leaf)) { throw "llama-server.exe is unavailable. Re-run to install the private runtime, or pass -ServerPath explicitly." }
