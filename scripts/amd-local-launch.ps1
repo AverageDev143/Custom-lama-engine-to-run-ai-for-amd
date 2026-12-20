@@ -209,8 +209,8 @@ if ($deviceExit -ne 0) {
 }
 if ($GpuLayers -eq "auto") {
     if ($deviceText -match '(?im)^\s*Vulkan[0-9]*:') {
-        $GpuLayers = "99"
-        Write-Host "Vulkan backend detected; requesting GPU offload with memory fitting enabled." -ForegroundColor Green
+        $GpuLayers = "auto"
+        Write-Host "Vulkan backend detected; leaving GPU layer placement automatic for memory fitting." -ForegroundColor Green
     } else {
         $GpuLayers = "0"
         Write-Warning "No Vulkan device reported by this llama-server build. Keeping CPU inference."
@@ -245,18 +245,25 @@ if ($GpuLayers -eq "0" -and $Context -gt $preflightResult.recommended_context) {
 }
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
-    "--n-gpu-layers",$GpuLayers,
-    "--ctx-size","$Context",
     "--parallel","$Parallel",
     "--batch-size","512",
     "--ubatch-size","128",
     "--fit","on",
-    "--fit-ctx","$Context",
     "--fit-target","$FitTargetMiB",
     "--host","127.0.0.1",
     "--port","$Port",
     "--slots"
 )
+if ($GpuLayers -eq "0") {
+    # CPU mode uses the explicit, RAM-preflight-limited context.
+    $argsList += @("--n-gpu-layers","0","--ctx-size","$Context","--fit-ctx","$Context")
+} else {
+    # Leave GPU layer count and context unset so llama.cpp's fitter can choose
+    # the maximum context and layer placement that fit below the VRAM margin.
+    # An explicit --ctx-size or --n-gpu-layers pins that value and blocks fitting.
+    if ($GpuLayers -ne "auto") { $argsList += @("--n-gpu-layers",$GpuLayers) }
+    $argsList += @("--fit-ctx","1024")
+}
 if (-not $NoMetrics) { $argsList += "--metrics" }
 
 # llama.cpp command-line options vary between upstream and Unsloth release
@@ -334,46 +341,37 @@ try {
     if (-not $NoMetrics) { Write-Host "Metrics: $baseUrl/metrics" }
     Write-Host "OpenAI API: $baseUrl/v1/chat/completions"
     Write-Host "Models:     $baseUrl/v1/models"
-    Write-Host ("Safety: context={0}, batch=512, ubatch=128, GPU cap={1} MiB, fit reserve={2} MiB, parallel={3}" -f $Context,$MaxGpuUsageMiB,$FitTargetMiB,$Parallel)
-    $contextTrials = New-Object 'System.Collections.Generic.List[int]'
-    $trialContext = $Context
-    while ($trialContext -ge 1024) {
-        if (-not $contextTrials.Contains($trialContext)) { $contextTrials.Add($trialContext) }
-        if ($trialContext -eq 1024) { break }
-        $trialContext = [math]::Max(1024,[int][math]::Floor($trialContext / 2))
+    Write-Host ("Safety: context={0}, batch=512, ubatch=128, GPU cap={1} MiB, fit reserve={2} MiB, parallel={3}" -f $(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$MaxGpuUsageMiB,$FitTargetMiB,$Parallel)
+    $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\"') + '"' })
+    if ($GpuLayers -eq "0") {
+        Write-Host ("Starting CPU server with context {0:N0}." -f $Context) -ForegroundColor Cyan
+    } else {
+        Write-Host "Starting Vulkan server with automatic maximum-fitting context (minimum 1,024 tokens)." -ForegroundColor Cyan
     }
+    $serverProcess = Start-Process -FilePath $ServerPath -ArgumentList ($quotedArgs -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+    Set-Content -LiteralPath $pidFile -Value $serverProcess.Id -Encoding ASCII
     $ready = $false
-    foreach ($trialContext in $contextTrials) {
-        $Context = $trialContext
-        $ctxIndex = [array]::IndexOf($argsList,"--ctx-size")
-        if ($ctxIndex -ge 0) { $argsList[$ctxIndex + 1] = "$Context" }
-        $fitCtxIndex = [array]::IndexOf($argsList,"--fit-ctx")
-        if ($fitCtxIndex -ge 0) { $argsList[$fitCtxIndex + 1] = "$Context" }
-        $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\"') + '"' })
-        Write-Host ("Trying context: {0:N0} tokens" -f $Context) -ForegroundColor Cyan
-        $serverProcess = Start-Process -FilePath $ServerPath -ArgumentList ($quotedArgs -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
-        Set-Content -LiteralPath $pidFile -Value $serverProcess.Id -Encoding ASCII
-        for ($healthAttempt=0; $healthAttempt -lt 90; $healthAttempt++) {
-            Start-Sleep -Seconds 1
-            if ($serverProcess.HasExited) { break }
-            try {
-                Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop | Out-Null
-                $ready = $true
-                break
-            } catch {}
-        }
-        if ($ready) { break }
-        if (-not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue }
-        Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
-        if ($Context -gt 1024) { Write-Warning ("Context {0:N0} did not initialize; retrying smaller." -f $Context) }
+    for ($attempt=0; $attempt -lt 90; $attempt++) {
+        Start-Sleep -Seconds 1
+        if ($serverProcess.HasExited) { break }
+        try {
+            Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop | Out-Null
+            $ready = $true
+            break
+        } catch {}
     }
     if (-not $ready) {
-        Write-Host "llama-server did not become healthy at any attempted context size. Recent server output:" -ForegroundColor Red
+        if (-not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue }
+        Write-Host "llama-server did not become healthy. Recent server output:" -ForegroundColor Red
         if (Test-Path $stderrLog) { Get-Content $stderrLog -Tail 60 }
         if (Test-Path $stdoutLog) { Get-Content $stdoutLog -Tail 30 }
         throw "Local API startup failed. Logs: $stderrLog"
     }
-    Write-Host ("Server is healthy. PID: {0}; context: {1:N0}" -f $serverProcess.Id,$Context) -ForegroundColor Green
+    if ($GpuLayers -eq "0") {
+        Write-Host ("Server is healthy. PID: {0}; context: {1:N0}" -f $serverProcess.Id,$Context) -ForegroundColor Green
+    } else {
+        Write-Host ("Server is healthy. PID: {0}; context selected by Vulkan memory fitting." -f $serverProcess.Id) -ForegroundColor Green
+    }
 }
 if ($NoTerminalChat) {
     Write-Host "API is running in the background. Stop it with .\scripts\stop-ai.ps1"
@@ -391,7 +389,7 @@ $messages.Add(@{ role="system"; content="You are a helpful assistant." })
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor DarkCyan
 Write-Host "  AMD LOCAL ENGINE" -ForegroundColor Cyan
-Write-Host "  Vulkan accelerated  |  Context: $Context  |  API: $Port" -ForegroundColor DarkGray
+Write-Host ("  Vulkan accelerated  |  Context: {0}  |  API: {1}" -f $(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$Port) -ForegroundColor DarkGray
 Write-Host "============================================================" -ForegroundColor DarkCyan
 Write-Host "Model: $modelId" -ForegroundColor Gray
 Write-Host "Commands: /clear  /status  /exit" -ForegroundColor DarkGray
