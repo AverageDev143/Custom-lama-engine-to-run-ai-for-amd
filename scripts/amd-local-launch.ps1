@@ -538,8 +538,16 @@ $actualContext = $null
 for ($contextAttempt = 0; $contextAttempt -lt 10 -and -not $actualContext; $contextAttempt++) {
     foreach ($logPath in @($stdoutLog,$stderrLog)) {
         if (Test-Path -LiteralPath $logPath) {
-            $logText = Get-Content -LiteralPath $logPath -Raw -ErrorAction SilentlyContinue
-            $contextMatch = [regex]::Match($logText,'(?im)\bn_ctx\s*=\s*(\d+)')
+            # PowerShell 5.1 can return $null when a redirected log is empty
+            # or not yet readable. Regex.Match rejects a null input string.
+            $logText = ""
+            try {
+                $rawLogText = Get-Content -LiteralPath $logPath -Raw -ErrorAction Stop
+                if ($null -ne $rawLogText) { $logText = [string]$rawLogText }
+            } catch {
+                $logText = ""
+            }
+            $contextMatch = [regex]::Match([string]$logText,'(?im)\bn_ctx\s*=\s*(\d+)')
             if ($contextMatch.Success) {
                 $actualContext = [int]$contextMatch.Groups[1].Value
                 break
