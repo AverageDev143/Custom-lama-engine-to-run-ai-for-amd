@@ -3,7 +3,7 @@ param(
     [Parameter(Position=0)][string]$Model,
     [string]$ServerPath,
     [ValidateSet("unsloth","upstream")][string]$RuntimeChannel = "unsloth",
-    [ValidateRange(40960,262144)][int]$Context = 40960,
+    [ValidateRange(1024,262144)][int]$Context = 40960,
     [int]$Parallel = 1,
     [int]$Port = 9931,
     [string]$ApiKey = "local-engine",
