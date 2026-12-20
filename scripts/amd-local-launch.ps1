@@ -366,12 +366,11 @@ if ($GpuLayers -eq "0" -and $Context -gt $preflightResult.recommended_context) {
 $batchSize = 512
 $ubatchSize = 256
 if ([IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
-    # Raise the full batch and micro-batch in measured steps to recover prompt
-    # prefill throughput without jumping straight back to the most aggressive
-    # 512/512 profile that previously triggered Vulkan graph-compute failures.
-    $batchSize = 256
-    $ubatchSize = 128
-    Write-Host "Inkling-2-Mini profile: batch=256, ubatch=128 (balanced Vulkan prefill profile)." -ForegroundColor Green
+    # Revert to the last known lower-load profile after Vulkan device-loss
+    # failures with 256/128. Prioritize stable inference before tuning prefill.
+    $batchSize = 128
+    $ubatchSize = 64
+    Write-Host "Inkling-2-Mini profile: batch=128, ubatch=64 (stability profile)." -ForegroundColor Yellow
 }
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
