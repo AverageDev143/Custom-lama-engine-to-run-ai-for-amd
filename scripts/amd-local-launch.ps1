@@ -28,6 +28,17 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+# PowerShell 5.1 often inherits a legacy console code page. Use UTF-8 for
+# terminal input/output so Unicode status text does not appear as mojibake.
+try {
+    $utf8Console = New-Object System.Text.UTF8Encoding($false)
+    [Console]::InputEncoding = $utf8Console
+    [Console]::OutputEncoding = $utf8Console
+    $OutputEncoding = $utf8Console
+} catch {
+    Write-Verbose "Could not switch console encoding to UTF-8: $($_.Exception.Message)"
+}
+
 # Stop stale servers from this project before discovering or loading a model.
 # Deliberately leave LM Studio and unrelated llama.cpp processes untouched.
 $stateRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI"
@@ -428,10 +439,13 @@ if ($GpuLayers -eq "0") {
     # CPU mode uses the explicit, RAM-preflight-limited context.
     $argsList += @("--n-gpu-layers","0","--ctx-size","$Context","--fit-ctx","$Context")
 } else {
-    # Leave GPU layer count and context unset so llama.cpp's fitter can choose
-    # the maximum context and layer placement that fit below the VRAM margin.
-    # An explicit --ctx-size or --n-gpu-layers pins that value and blocks fitting.
-    if ($GpuLayers -ne "auto") { $argsList += @("--n-gpu-layers",$GpuLayers) }
+    # Auto mode lets llama.cpp choose placement. A numeric layer count is an
+    # intentional diagnostic override: it pins only the number of GPU layers
+    # while retaining the requested minimum context through --fit-ctx.
+    if ($GpuLayers -ne "auto") {
+        $argsList += @("--n-gpu-layers",$GpuLayers)
+        Write-Host ("Vulkan diagnostic: explicitly offloading {0} model layer(s)." -f $GpuLayers) -ForegroundColor Yellow
+    }
     # Keep the automatic fitter from silently collapsing the usable context.
     # The requested value is a hard minimum; fail startup if it cannot fit.
     $argsList += @("--fit-ctx","$Context")
