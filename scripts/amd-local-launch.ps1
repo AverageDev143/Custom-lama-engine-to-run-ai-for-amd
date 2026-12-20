@@ -20,6 +20,69 @@ param(
     [Parameter(ValueFromRemainingArguments=$true)][string[]]$ExtraArgs
 )
 $ErrorActionPreference = "Stop"
+
+# Keep the server in a Windows Job Object configured with KILL_ON_JOB_CLOSE.
+# Windows closes this PowerShell process's job handle when its terminal tab is
+# closed or the launcher exits, which makes the OS terminate the server too.
+if (-not ("AmdLocalAi.JobLifetime" -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace AmdLocalAi {
+    public static class JobLifetime {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IO_COUNTERS {
+            public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+            public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+            public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass, SchedulingClass;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+            public IO_COUNTERS IoInfo;
+            public UIntPtr ProcessMemoryLimit, JobMemoryLimit;
+            public UIntPtr PeakProcessMemoryUsed, PeakJobMemoryUsed;
+        }
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        private static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+        [DllImport("kernel32.dll", SetLastError=true)]
+        private static extern bool SetInformationJobObject(IntPtr job, int infoClass,
+            ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, uint length);
+        [DllImport("kernel32.dll", SetLastError=true)]
+        private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        public static IntPtr CreateKillOnCloseJob() {
+            IntPtr job = CreateJobObject(IntPtr.Zero, null);
+            if (job == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+            info.BasicLimitInformation.LimitFlags = 0x00002000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if (!SetInformationJobObject(job, 9, ref info,
+                (uint)Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION)))) {
+                int error = Marshal.GetLastWin32Error();
+                CloseHandle(job);
+                throw new System.ComponentModel.Win32Exception(error);
+            }
+            return job;
+        }
+        [DllImport("kernel32.dll", SetLastError=true)]
+        private static extern bool CloseHandle(IntPtr handle);
+        public static void Assign(IntPtr job, IntPtr process) {
+            if (!AssignProcessToJobObject(job, process))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        }
+        public static void Close(IntPtr job) { if (job != IntPtr.Zero) CloseHandle(job); }
+    }
+}
+'@
+}
 function Get-PythonCommand {
     $py = Get-Command "py" -ErrorAction SilentlyContinue
     if ($py) { return @{ Exe = $py.Source; Args = @("-3") } }
@@ -349,6 +412,16 @@ try {
         Write-Host "Starting Vulkan server with automatic maximum-fitting context (minimum 1,024 tokens)." -ForegroundColor Cyan
     }
     $serverProcess = Start-Process -FilePath $ServerPath -ArgumentList ($quotedArgs -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+    # Fail closed: do not leave a detached server running if Windows cannot
+    # attach it to the terminal-lifetime job.
+    $terminalJob = [AmdLocalAi.JobLifetime]::CreateKillOnCloseJob()
+    try {
+        [AmdLocalAi.JobLifetime]::Assign($terminalJob, $serverProcess.Handle)
+    } catch {
+        Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
+        [AmdLocalAi.JobLifetime]::Close($terminalJob)
+        throw "Could not attach llama-server to terminal lifetime protection; server was stopped. $($_.Exception.Message)"
+    }
     Set-Content -LiteralPath $pidFile -Value $serverProcess.Id -Encoding ASCII
     $ready = $false
     for ($attempt=0; $attempt -lt 90; $attempt++) {
@@ -401,6 +474,9 @@ while ($true) {
     $command = $prompt.Trim().ToLowerInvariant()
     if ($command -eq "/exit" -or $command -eq "/quit") {
         Write-Host "Chat closed. The API server remains running; use .\scripts\stop-ai.ps1 to stop it." -ForegroundColor DarkGray
+        if ($serverProcess -and -not $serverProcess.HasExited) {
+            Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
+        }
         $global:LASTEXITCODE = 0
         return
     } elseif ($command -eq "/clear") {
