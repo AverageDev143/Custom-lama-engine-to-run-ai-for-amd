@@ -5,6 +5,8 @@ param(
     [int]$Context = 4096,
     [int]$Parallel = 1,
     [int]$Port = 9931,
+    [string]$ApiKey = "local-engine",
+    [switch]$NoTerminalChat,
     [int]$FitTargetMiB = 1024,
     [ValidatePattern('^(auto|[0-9]+)$')][string]$GpuLayers = "auto",
     [ValidateSet("none","auto","draft-mtp","draft-simple","draft-eagle3","draft-dflash","draft-dflash2","draft-dspark","draft-lilicorr","ngram-cache","ngram-simple","ngram-map-k","ngram-map-k4v","ngram-mod")][string]$SpecType = "none",
@@ -158,8 +160,10 @@ Write-Host ("CPU: {0}" -f $cpu.Name)
 Write-Host ("RAM: {0} GiB total; {1} GiB currently free" -f $ramGiB, [math]::Round($os.FreePhysicalMemory / 1MB, 1))
 Write-Host "GPU inventory:"
 Get-CimInstance Win32_VideoController | ForEach-Object {
-    $vram = if ($_.AdapterRAM) { [math]::Round($_.AdapterRAM / 1GB, 1) } else { "shared/unknown" }
-    Write-Host (" - {0} ({1} GiB reported)" -f $_.Name, $vram)
+    # Win32_VideoController.AdapterRAM is a 32-bit field on many Windows
+    # versions and can truncate/overflow for modern GPUs. Never present it
+    # as dedicated VRAM capacity.
+    Write-Host (" - {0} (VRAM capacity: not reliably reported by Windows WMI)" -f $_.Name)
 }
 Write-Host ""
 Write-Host "llama.cpp devices:"
@@ -219,10 +223,102 @@ if ($SpecType -ne "none") {
 }
 if ($ExtraArgs) { $argsList += $ExtraArgs }
 Write-Host ""
-Write-Host "Starting local API at http://127.0.0.1:$Port" -ForegroundColor Green
-if (-not $NoMetrics) { Write-Host "Metrics: http://127.0.0.1:$Port/metrics" }
-Write-Host "Slots:   http://127.0.0.1:$Port/slots"
-Write-Host ("Safety: context={0}, batch=256, ubatch=128, fit margin={1} MiB, parallel={2}" -f $Context,$FitTargetMiB,$Parallel)
-Write-Host "Use Ctrl+C to stop. Extra arguments are appended."
-& $ServerPath @argsList
-exit $LASTEXITCODE
+# Bind only to loopback. The API key protects local clients from accidental
+# requests by other local processes; it is not intended as remote-network auth.
+if ([string]::IsNullOrWhiteSpace($ApiKey)) { throw "ApiKey cannot be empty." }
+$argsList += @("--api-key",$ApiKey)
+$stateRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI"
+New-Item -ItemType Directory -Force -Path $stateRoot | Out-Null
+$stdoutLog = Join-Path $stateRoot "server.stdout.log"
+$stderrLog = Join-Path $stateRoot "server.stderr.log"
+$pidFile = Join-Path $stateRoot "server.pid"
+$baseUrl = "http://127.0.0.1:$Port"
+$healthUrl = "$baseUrl/health"
+
+try {
+    $alreadyHealthy = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop
+    Write-Warning "A server is already responding on port $Port. Reusing it; verify it is your intended local model server."
+} catch {
+    $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\\"') + '"' })
+    Write-Host "Starting local API at $baseUrl" -ForegroundColor Green
+    if (-not $NoMetrics) { Write-Host "Metrics: $baseUrl/metrics" }
+    Write-Host "OpenAI API: $baseUrl/v1/chat/completions"
+    Write-Host "Models:     $baseUrl/v1/models"
+    Write-Host ("Safety: context={0}, batch=256, ubatch=128, fit margin={1} MiB, parallel={2}" -f $Context,$FitTargetMiB,$Parallel)
+    $serverProcess = Start-Process -FilePath $ServerPath -ArgumentList ($quotedArgs -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+    Set-Content -LiteralPath $pidFile -Value $serverProcess.Id -Encoding ASCII
+    $ready = $false
+    for ($attempt=0; $attempt -lt 90; $attempt++) {
+        Start-Sleep -Seconds 1
+        if ($serverProcess.HasExited) { break }
+        try {
+            Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop | Out-Null
+            $ready = $true
+            break
+        } catch {}
+    }
+    if (-not $ready) {
+        if (-not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue }
+        Write-Host "llama-server did not become healthy. Recent server output:" -ForegroundColor Red
+        if (Test-Path $stderrLog) { Get-Content $stderrLog -Tail 60 }
+        if (Test-Path $stdoutLog) { Get-Content $stdoutLog -Tail 30 }
+        throw "Local API startup failed. Logs: $stderrLog"
+    }
+    Write-Host "Server is healthy. PID: $($serverProcess.Id)" -ForegroundColor Green
+}
+if ($NoTerminalChat) {
+    Write-Host "API is running in the background. Stop it with .\\scripts\\stop-ai.ps1"
+    return
+}
+
+# A simple terminal chat client using the same OpenAI-compatible endpoint.
+try {
+    $modelList = Invoke-RestMethod -Uri "$baseUrl/v1/models" -TimeoutSec 10
+    $modelId = [string]$modelList.data[0].id
+} catch { $modelId = "local-model" }
+$messages = New-Object 'System.Collections.Generic.List[object]'
+$messages.Add(@{ role="system"; content="You are a helpful assistant." })
+Write-Host ""
+Write-Host "AMD Local Engine Chat" -ForegroundColor Cyan
+Write-Host "Type a message and press Enter. Commands: /clear, /status, /exit" -ForegroundColor Gray
+Write-Host "OpenAI endpoint: $baseUrl/v1 | Model: $modelId" -ForegroundColor DarkGray
+while ($true) {
+    $prompt = Read-Host "You"
+    if ([string]::IsNullOrWhiteSpace($prompt)) { continue }
+    switch -Regex ($prompt.Trim()) {
+        '^/exit$|^/quit
+ {
+            Write-Host "Chat closed. The API server remains running; use .\\scripts\\stop-ai.ps1 to stop it."
+            return
+        }
+        '^/clear
+ {
+            $messages.Clear()
+            $messages.Add(@{ role="system"; content="You are a helpful assistant." })
+            Write-Host "Conversation cleared." -ForegroundColor DarkGray
+            continue
+        }
+        '^/status
+ {
+            try { Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3 | Out-Null; Write-Host "API healthy at $baseUrl" -ForegroundColor Green }
+            catch { Write-Warning "API health check failed: $_" }
+            continue
+        }
+    }
+    $messages.Add(@{ role="user"; content=$prompt })
+    $request = @{ model=$modelId; messages=@($messages.ToArray()); temperature=0.7; stream=$false } | ConvertTo-Json -Depth 20
+    try {
+        $response = Invoke-RestMethod -Uri "$baseUrl/v1/chat/completions" -Method Post -Headers @{ Authorization="Bearer $ApiKey" } -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($request)) -TimeoutSec 600
+        $answer = [string]$response.choices[0].message.content
+        Write-Host ""
+        Write-Host "Assistant:" -ForegroundColor Green
+        Write-Host $answer
+        Write-Host ""
+        $messages.Add(@{ role="assistant"; content=$answer })
+    } catch {
+        Write-Warning "Chat request failed: $_"
+        if (Test-Path $stderrLog) { Write-Host "Recent server errors:"; Get-Content $stderrLog -Tail 12 }
+        # Remove the failed user turn so a retry doesn't duplicate it.
+        if ($messages.Count -gt 1) { $messages.RemoveAt($messages.Count - 1) }
+    }
+}
