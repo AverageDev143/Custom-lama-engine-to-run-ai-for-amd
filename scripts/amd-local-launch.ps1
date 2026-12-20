@@ -2,6 +2,7 @@
 param(
     [Parameter(Position=0)][string]$Model,
     [string]$ServerPath,
+    [ValidateSet("unsloth","upstream")][string]$RuntimeChannel = "unsloth",
     [int]$Context = 65536,
     [int]$Parallel = 1,
     [int]$Port = 9931,
@@ -185,7 +186,7 @@ Write-Host ("Preflight: {0} GiB model; {1} GiB RAM available; risk={2}" -f $pref
 if (-not $ServerPath) {
     # Prefer this project's own runtime and build outputs. Never borrow a
     # globally installed server that may belong to LM Studio or another app.
-    $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\unsloth"
+    $runtimeRoot = Join-Path $env:LOCALAPPDATA ("AMDLocalAI\llama.cpp\" + $RuntimeChannel)
     $candidates = @(
         (Join-Path $runtimeRoot "current\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build\bin\llama-server.exe"),
@@ -207,7 +208,7 @@ if (-not $ServerPath) {
         if (-not (Test-Path $installer -PathType Leaf)) { throw "Private llama.cpp installer not found: $installer" }
         # The installer may emit status text as well as its path. Do not trust
         # pipeline output; verify the installed executable directly on disk.
-        & $installer -Backend auto
+        & $installer -Backend $(if ($RuntimeChannel -eq "upstream") { "upstream-vulkan" } else { "auto" })
         $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
             Sort-Object -Property FullName -Descending | Select-Object -First 1
         if ($privateServer) { $ServerPath = $privateServer.FullName }
@@ -219,7 +220,7 @@ $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $computer = Get-CimInstance Win32_ComputerSystem
 $ramGiB = [math]::Round($computer.TotalPhysicalMemory / 1GB, 1)
 Write-Host ""
-Write-Host "AMD Local Engine - protected launch" -ForegroundColor Cyan
+Write-Host ("AMD Local Engine - protected launch ({0} runtime)" -f $RuntimeChannel) -ForegroundColor Cyan
 Write-Host ("CPU: {0}" -f $cpu.Name)
 Write-Host ("RAM: {0} GiB total; {1} GiB currently free" -f $ramGiB, [math]::Round($os.FreePhysicalMemory / 1MB, 1))
 Write-Host "GPU inventory:"
