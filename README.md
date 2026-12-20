@@ -48,7 +48,7 @@ The launcher prefers its private runtime and local build folders. It never searc
 .\run-ai.ps1 "D:\Models\model.gguf" -Context 4096 -GpuLayers auto
 ~~~
 
-Use `-GpuLayers 0` or `-CpuOnly` for a CPU-only control run. The API binds to 127.0.0.1 by default, uses the local API key local-engine, and offers terminal chat in the same PowerShell window. Type /exit to leave chat while keeping the API server running; stop it with .\scripts\stop-ai.ps1. Configure Hermes and other OpenAI-compatible clients with .\scripts\setup-clients.ps1. See [OpenAI-compatible API and client setup](docs/openai-compatible-api.md).
+Use `-GpuLayers 0` or `-CpuOnly` for a CPU-only control run. The API binds to 127.0.0.1 by default, uses the local API key local-engine, and offers terminal chat in the same PowerShell window. The API server is tied to the launcher terminal: closing the terminal window, pressing Ctrl+C, or typing /exit stops it. Each new launch first stops stale llama-server processes owned by this project, including servers left behind by an earlier run. It does not terminate LM Studio or unrelated llama.cpp processes. If another application is using the selected API port, the launcher reports the conflict instead of reusing that server. Configure Hermes and other OpenAI-compatible clients with .\scripts\setup-clients.ps1. See [OpenAI-compatible API and client setup](docs/openai-compatible-api.md).
 
 ## Automatic speculative selection
 
