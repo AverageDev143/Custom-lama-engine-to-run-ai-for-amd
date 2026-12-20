@@ -119,7 +119,7 @@ Write-Host ("Preflight: {0} GiB model; {1} GiB RAM available; risk={2}" -f $pref
 if (-not $ServerPath) {
     # Prefer this project's own runtime and build outputs. Never borrow a
     # globally installed server that may belong to LM Studio or another app.
-    $runtimeRoot = Join-Path $PSScriptRoot "..\.runtime\llama.cpp"
+    $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp"
     $candidates = @(
         (Join-Path $runtimeRoot "current\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build\bin\llama-server.exe"),
@@ -166,7 +166,10 @@ Write-Host "llama.cpp devices:"
 $deviceOutput = (& $ServerPath --list-devices 2>&1 | Out-String)
 $deviceExit = $LASTEXITCODE
 Write-Host $deviceOutput
-if ($deviceExit -ne 0) { throw "Device enumeration failed with exit code $deviceExit." }
+if ($deviceExit -ne 0) {
+    Write-Warning "llama.cpp device enumeration failed (exit $deviceExit). Continuing safely without automatic GPU offload."
+    if ($GpuLayers -eq "auto") { $GpuLayers = "0" }
+}
 if ($GpuLayers -eq "auto") {
     if ($deviceOutput -match '(?im)^\s*Vulkan[0-9]*:') {
         $GpuLayers = "99"
