@@ -19,6 +19,7 @@ param(
     [string]$SpecDraftModel,
     [switch]$AllowLowMemory,
     [switch]$NoMoeCacheFit,
+    [switch]$NoAutoDraft,
     [switch]$NoFlashAttention,
     [switch]$NoLazyLoading,
     [switch]$NoMetrics,
@@ -483,7 +484,7 @@ if ($supportsCacheTypeK -and $supportsCacheTypeV) {
 # The BF16 sidecar is often too large for this 8 GB eGPU alongside the target
 # model. Quantize once into the private AMDLocalAI cache; never modify LM Studio
 # or Hugging Face source files. DSpark is deliberately not auto-selected here.
-if ($SpecType -eq "none" -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
+if ($SpecType -eq "none" -and -not $NoAutoDraft -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
     $draftRoots = New-Object 'System.Collections.Generic.List[string]'
     foreach ($root in @(
         (Join-Path $env:USERPROFILE ".lmstudio\models"),
