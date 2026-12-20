@@ -121,7 +121,7 @@ Write-Host ("Preflight: {0} GiB model; {1} GiB RAM available; risk={2}" -f $pref
 if (-not $ServerPath) {
     # Prefer this project's own runtime and build outputs. Never borrow a
     # globally installed server that may belong to LM Studio or another app.
-    $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp"
+    $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\unsloth"
     $candidates = @(
         (Join-Path $runtimeRoot "current\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build\bin\llama-server.exe"),
