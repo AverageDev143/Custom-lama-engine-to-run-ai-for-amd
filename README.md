@@ -34,7 +34,7 @@ Launch with the short entry point (it discovers local GGUF models and prompts yo
 .\run-ai.ps1
 ~~~
 
-The default Vulkan context ceiling is 65,536 tokens. The launcher tries descending context sizes at startup and keeps the largest one that initializes successfully. It parses the Vulkan device heap and computes a `--fit-target` reserve so llama.cpp memory fitting is limited to a maximum 7,168 MiB (7 GiB) reported GPU allocation budget. If heap telemetry cannot be parsed, it disables GPU offload rather than claiming the cap is enforced. CPU-only mode retains the conservative RAM-based context cap. Override the ceiling with `-Context`; lower `-MaxGpuUsageMiB` for a larger safety margin.
+For Vulkan, the launcher leaves context size and GPU layer placement unset so llama.cpp `--fit` can select the largest context and offload layout that fit the device memory. It sets a 1,024-token minimum context and computes a `--fit-target` reserve to keep reported GPU allocations within a 7,168 MiB (7 GiB) budget. If Vulkan heap telemetry cannot be parsed, GPU offload is disabled rather than claiming the cap is enforced. CPU-only mode retains the conservative RAM-based context cap. `-Context` controls the CPU-mode context; `-MaxGpuUsageMiB` lowers the GPU budget when desired.
 
 Or select a model explicitly:
 
@@ -78,7 +78,7 @@ Supported external types: draft-simple, draft-eagle3, draft-dflash, draft-dflash
 
 ### Memory limits
 
-- Target-model preflight retains its 2.5 GiB available-RAM floor. Vulkan startup tries progressively smaller context sizes until the server initializes; CPU-only mode retains the RAM-based context reduction.
+- Target-model preflight retains its 2.5 GiB available-RAM floor. Vulkan context and layer placement are auto-fitted at startup using the 7 GiB allocation budget; CPU-only mode retains the RAM-based context reduction.
 - Before loading a separate draft, the selector requires the target and draft file sizes plus a 3 GiB free-RAM reserve. This is a screening heuristic, not an exact resident-memory estimate.
 - llama.cpp memory fitting remains enabled for every candidate.
 - Windows Vulkan drivers do not expose consistent per-process free-VRAM telemetry. Startup and benchmark failures are rejected, but no software layer can guarantee that a driver will never reset.
