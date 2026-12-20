@@ -779,24 +779,20 @@ while ($true) {
             ConvertTo-Json -InputObject @{ __error=$_.Exception.Message } -Compress
         }
     }
-    $frames = @("|","/","-","\")
-    $spinnerColors = @("Cyan","Blue","Magenta","DarkCyan")
+    # Minimal, quiet status line inspired by modern coding-assistant CLIs.
+    $frames = @([char]0x2733,[char]0x2736,[char]0x2734,[char]0x2737)
     $frame = 0
     $watch = [Diagnostics.Stopwatch]::StartNew()
     Write-Host ""
-    Write-Host "  +------------------------------------------------------+" -ForegroundColor DarkCyan
-    Write-Host "  |  AMD NEURAL RUNTIME  /  INFERENCE                    |" -ForegroundColor Cyan
-    Write-Host "  +------------------------------------------------------+" -ForegroundColor DarkCyan
     while ($job.State -eq "Running") {
         $elapsed = [math]::Floor($watch.Elapsed.TotalSeconds)
-        $spinner = $frames[$frame % $frames.Count]
-        $shade = $spinnerColors[$frame % $spinnerColors.Count]
-        Write-Host (([char]13).ToString() + "  [{0}]  DECODING  |  {1,4}s  |  Vulkan compute active..." -f $spinner,$elapsed) -NoNewline -ForegroundColor $shade
+        $spinner = [string]$frames[$frame % $frames.Count]
+        Write-Host (([char]13).ToString() + "  {0} Thinking... {1}s" -f $spinner,$elapsed) -NoNewline -ForegroundColor DarkGray
         $frame++
-        Wait-Job -Job $job -Timeout 0.12 | Out-Null
+        Wait-Job -Job $job -Timeout 0.16 | Out-Null
     }
     $watch.Stop()
-    Write-Host (([char]13).ToString() + (" " * 52) + ([char]13).ToString()) -NoNewline
+    Write-Host (([char]13).ToString() + (" " * 32) + ([char]13).ToString()) -NoNewline
     $jobText = Receive-Job -Job $job -ErrorAction SilentlyContinue | Out-String
     Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
     try {
@@ -804,11 +800,12 @@ while ($true) {
         if ($response.__error) { throw $response.__error }
         $answer = [string]$response.choices[0].message.content
         Write-Host ""
-        Write-Host "  +-- AMD LOCAL AI ----------------------------------------+" -ForegroundColor DarkGreen
-        Write-Host "  |  ASSISTANT OUTPUT                                      |" -ForegroundColor Green
-        Write-Host "  +--------------------------------------------------------+" -ForegroundColor DarkGreen
-        Write-Host $answer -ForegroundColor White
-        Write-Host "  +--------------------------------------------------------+" -ForegroundColor DarkGreen
+        Write-Host ""
+        Write-Host ("  {0} " -f ([char]0x2736)) -NoNewline -ForegroundColor Cyan
+        Write-Host "Assistant" -ForegroundColor White
+        Write-Host ""
+        # Plain response text keeps code and Markdown-like output readable.
+        Write-Host $answer -ForegroundColor Gray
 
         $timings = $response.timings
         $promptTps = $null
@@ -839,19 +836,15 @@ while ($true) {
         $stats += ("Tokens: {0} prompt / {1} generated" -f $promptTokens,$generatedTokens)
         $stats += ("Elapsed: {0:N1}s" -f $watch.Elapsed.TotalSeconds)
         Write-Host ""
-        Write-Host "  PERFORMANCE TELEMETRY" -ForegroundColor Cyan
-        Write-Host "  --------------------------------------------------------" -ForegroundColor DarkGray
-        if ($null -ne $promptTps) {
-            $prefillBars = [math]::Min(30,[math]::Max(1,[int][math]::Round($promptTps / 100.0 * 30)))
-            Write-Host ("  PREFILL  {0,6:N1} tok/s  {1}{2}" -f $promptTps,("#" * $prefillBars),("." * (30 - $prefillBars))) -ForegroundColor Yellow
-        } else { Write-Host "  PREFILL       n/a" -ForegroundColor DarkGray }
-        if ($null -ne $generationTps) {
-            $decodeBars = [math]::Min(30,[math]::Max(1,[int][math]::Round($generationTps / 100.0 * 30)))
-            Write-Host ("  DECODE   {0,6:N1} tok/s  {1}{2}" -f $generationTps,("#" * $decodeBars),("." * (30 - $decodeBars))) -ForegroundColor Green
-        } else { Write-Host "  DECODE        n/a" -ForegroundColor DarkGray }
-        Write-Host ("  TOKENS   {0} prompt  /  {1} generated" -f $promptTokens,$generatedTokens) -ForegroundColor Gray
-        Write-Host ("  ELAPSED  {0:N1}s" -f $watch.Elapsed.TotalSeconds) -ForegroundColor Gray
-        Write-Host "  --------------------------------------------------------" -ForegroundColor DarkGray
+        Write-Host ""
+        Write-Host "  ── Performance ────────────────────────────────────────" -ForegroundColor DarkGray
+        Write-Host "  Prefill " -NoNewline -ForegroundColor DarkGray
+        if ($null -ne $promptTps) { Write-Host ("{0:N1} tok/s" -f $promptTps) -NoNewline -ForegroundColor Cyan }
+        else { Write-Host "n/a" -NoNewline -ForegroundColor DarkGray }
+        Write-Host "    Decode " -NoNewline -ForegroundColor DarkGray
+        if ($null -ne $generationTps) { Write-Host ("{0:N1} tok/s" -f $generationTps) -ForegroundColor Green }
+        else { Write-Host "n/a" -ForegroundColor DarkGray }
+        Write-Host ("  {0} prompt · {1} generated · {2:N1}s" -f $promptTokens,$generatedTokens,$watch.Elapsed.TotalSeconds) -ForegroundColor DarkGray
         $messages.Add(@{ role="assistant"; content=$answer })
     } catch {
         Write-Warning "Chat request failed: $_"
