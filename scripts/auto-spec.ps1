@@ -27,6 +27,9 @@ $candidates=New-Object System.Collections.ArrayList
 [void]$candidates.Add([pscustomobject]@{name="No speculation";type="none";draft_model="";n_max=3})
 [void]$candidates.Add([pscustomobject]@{name="n-gram mod";type="ngram-mod";draft_model="";n_max=32})
 [void]$candidates.Add([pscustomobject]@{name="n-gram simple";type="ngram-simple";draft_model="";n_max=32})
+[void]$candidates.Add([pscustomobject]@{name="n-gram cache";type="ngram-cache";draft_model="";n_max=32})
+[void]$candidates.Add([pscustomobject]@{name="n-gram map-k";type="ngram-map-k";draft_model="";n_max=32})
+[void]$candidates.Add([pscustomobject]@{name="n-gram map-k4v";type="ngram-map-k4v";draft_model="";n_max=32})
 foreach($d in $drafts){
  $type=$null
  if($d.Name -match '(?i)dspark'){$type="draft-dspark"}elseif($d.Name -match '(?i)dflash2'){$type="draft-dflash2"}elseif($d.Name -match '(?i)dflash'){$type="draft-dflash"}
@@ -81,7 +84,7 @@ try{
     $null=Measure-Once $Port $ApiKey $prompt
     $m1=Measure-Once $Port $ApiKey $prompt;$m2=Measure-Once $Port $ApiKey $prompt
     $prefill=[math]::Round(($m1.prefill+$m2.prefill)/2,3);$decode=[math]::Round(($m1.decode+$m2.decode)/2,3)
-    [void]$results.Add([pscustomobject]@{name=$c.name;type=$c.type;draft_model=$c.draft_model;n_max=$c.n_max;batch=$b.batch;ubatch=$b.ubatch;prefill_tps=$prefill;decode_tps=$decode})
+    [void]$results.Add([pscustomobject]@{name=$c.name;type=$c.type;draft_model=$c.draft_model;n_max=$c.n_max;batch=$b.batch;ubatch=$b.ubatch;prefill_tps=$prefill;decode_tps=$decode;score=[math]::Sqrt($prefill*$decode)})
     Write-Host ("  prefill {0:N2} tok/s | decode {1:N2} tok/s" -f $prefill,$decode) -ForegroundColor Green
    }catch{
     $logText="";foreach($lp in @($log,$err)){if(Test-Path $lp){$logText+=(Get-Content $lp -Raw -ErrorAction SilentlyContinue)}}
@@ -92,11 +95,11 @@ try{
   if($gpuFault){break}
  }
  if($results.Count -eq 0){throw "No candidate completed a valid inference test. Logs: $logRoot"}
- $best=$results|Sort-Object -Property @{Expression="decode_tps";Descending=$true},@{Expression="prefill_tps";Descending=$true}|Select-Object -First 1
+ $best=$results|Sort-Object -Property @{Expression="score";Descending=$true},@{Expression="decode_tps";Descending=$true}|Select-Object -First 1
  $profile=[pscustomobject]@{version=1;model=$Model;context=$Context;name=$best.name;type=$best.type;draft_model=$best.draft_model;n_max=$best.n_max;batch=$best.batch;ubatch=$best.ubatch;prefill_tps=$best.prefill_tps;decode_tps=$best.decode_tps;gpu_fault_seen=$gpuFault;log_directory=$logRoot;results=@($results)}
  $profile|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $OutputProfile -Encoding UTF8
- Write-Host "";Write-Host "Results, sorted by decode speed:" -ForegroundColor Cyan
- $results|Sort-Object decode_tps -Descending|Format-Table name,batch,ubatch,prefill_tps,decode_tps -AutoSize
+ Write-Host "";Write-Host "Results, sorted by balanced prefill/decode score:" -ForegroundColor Cyan
+ $results|Sort-Object score -Descending|Format-Table name,batch,ubatch,prefill_tps,decode_tps,score -AutoSize
  Write-Host ("Selected {0}: batch={1}/{2}, prefill={3:N2}, decode={4:N2} tok/s" -f $best.name,$best.batch,$best.ubatch,$best.prefill_tps,$best.decode_tps) -ForegroundColor Green
  Write-Host "Logs: $logRoot"
  return
