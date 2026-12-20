@@ -268,6 +268,7 @@ try {
 }
 if ($NoTerminalChat) {
     Write-Host "API is running in the background. Stop it with .\scripts\stop-ai.ps1"
+    $global:LASTEXITCODE = 0
     return
 }
 
@@ -285,22 +286,20 @@ Write-Host "OpenAI endpoint: $baseUrl/v1 | Model: $modelId" -ForegroundColor Dar
 while ($true) {
     $prompt = Read-Host "You"
     if ([string]::IsNullOrWhiteSpace($prompt)) { continue }
-    switch -Regex ($prompt.Trim()) {
-        '^/exit$|^/quit$' {
-            Write-Host "Chat closed. The API server remains running; use .\scripts\stop-ai.ps1 to stop it."
-            return
-        }
-        '^/clear$' {
-            $messages.Clear()
-            $messages.Add(@{ role="system"; content="You are a helpful assistant." })
-            Write-Host "Conversation cleared." -ForegroundColor DarkGray
-            continue
-        }
-        '^/status$' {
-            try { Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3 | Out-Null; Write-Host "API healthy at $baseUrl" -ForegroundColor Green }
-            catch { Write-Warning "API health check failed: $_" }
-            continue
-        }
+    $command = $prompt.Trim().ToLowerInvariant()
+    if ($command -eq "/exit" -or $command -eq "/quit") {
+        Write-Host "Chat closed. The API server remains running; use .\scripts\stop-ai.ps1 to stop it."
+        $global:LASTEXITCODE = 0
+        return
+    } elseif ($command -eq "/clear") {
+        $messages.Clear()
+        $messages.Add(@{ role="system"; content="You are a helpful assistant." })
+        Write-Host "Conversation cleared." -ForegroundColor DarkGray
+        continue
+    } elseif ($command -eq "/status") {
+        try { Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3 | Out-Null; Write-Host "API healthy at $baseUrl" -ForegroundColor Green }
+        catch { Write-Warning "API health check failed: $_" }
+        continue
     }
     $messages.Add(@{ role="user"; content=$prompt })
     $request = @{ model=$modelId; messages=@($messages.ToArray()); temperature=0.7; stream=$false } | ConvertTo-Json -Depth 20
