@@ -708,7 +708,7 @@ Write-Host ("  {0}  |  Context: {1}  |  API: {2}" -f $(if ($GpuLayers -eq "0") {
 Write-Host "============================================================" -ForegroundColor DarkCyan
 Write-Host "Model: $modelFileName" -ForegroundColor Gray
 Write-Host "API model ID: $modelId" -ForegroundColor DarkGray
-Write-Host "Commands: /clear  /status  /benchmark  /exit" -ForegroundColor DarkGray
+Write-Host "Commands: /clear  /status  /benchmark  /recover  /exit" -ForegroundColor DarkGray
 while ($true) {
     Write-Host ""
     Write-Host "YOU" -ForegroundColor Cyan
@@ -733,6 +733,22 @@ while ($true) {
         try { Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3 | Out-Null; Write-Host "API healthy at $baseUrl" -ForegroundColor Green }
         catch { Write-Warning "API health check failed: $_" }
         continue
+    } elseif ($command -eq "/recover") {
+        Write-Host "Stopping the local server and restarting only the Radeon PRO WX 8200 device..." -ForegroundColor Yellow
+        if ($serverProcess -and -not $serverProcess.HasExited) {
+            Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
+            Wait-Process -Id $serverProcess.Id -Timeout 15 -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+        $recoveryScript = Join-Path $PSScriptRoot "recover-vulkan.ps1"
+        & $recoveryScript
+        if (-not $?) {
+            Write-Warning "GPU recovery did not complete. Windows was not rebooted."
+            continue
+        }
+        Write-Host "Reloading the current model and settings..." -ForegroundColor Cyan
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $SpecType -SpecDraftNMax $SpecDraftNMax -SpecDraftModel $SpecDraftModel -KvCacheType $KvCacheType -BatchSizeOverride $BatchSizeOverride -UbatchSizeOverride $UbatchSizeOverride -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
+        return
     } elseif ($command -eq "/benchmark") {
         Write-Host "Benchmarking this model. The current server will be stopped while isolated trials run." -ForegroundColor Cyan
         if ($serverProcess -and -not $serverProcess.HasExited) {
