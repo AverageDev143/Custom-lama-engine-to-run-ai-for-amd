@@ -1,51 +1,47 @@
-# Installs the Unsloth llama.cpp fork's Windows Vulkan prebuilt into a private per-user cache.
-# Uses pinned official Unsloth Windows x64 assets with GitHub-published SHA-256 digests.
+# Installs pinned Windows llama.cpp runtimes into a private per-user cache.
+# Every archive is checked against the SHA-256 digest published by its GitHub release.
 [CmdletBinding()]
 param([ValidateSet("auto","vulkan","cpu","upstream-vulkan")][string]$Backend = "auto")
 $ErrorActionPreference = "Stop"
 
-$runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\unsloth"
-New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
-
-# Pin official Unsloth Windows x64 assets and their GitHub-published SHA-256 digests.
-$tag = "b13171-mix-ed41b12"
+$runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp"
 $runtimeFamily = "unsloth"
+$tag = "b13171-mix-ed41b12"
 if ($Backend -eq "upstream-vulkan") {
-    $tag = "b13526"
     $runtimeFamily = "upstream"
+    $tag = "b13526"
+    $selectedBackend = "vulkan"
     $assetName = "llama-b13526-bin-win-vulkan-x64.zip"
     $chosenHash = "c33bd0cfc352f926aed876feee6648c48e95ca96c06e4bf4a2d8024ff1ceeb61"
     $downloadUrl = "https://github.com/ggml-org/llama.cpp/releases/download/$tag/$assetName"
-    $chosenAsset = [PSCustomObject]@{ name=$assetName; browser_download_url=$downloadUrl; size=31107162 }
-    $selectedBackend = "vulkan"
+    $assetSize = 31107162
 } elseif ($Backend -eq "cpu") {
+    $selectedBackend = "cpu"
     $assetName = "app-b13171-mix-ed41b12-windows-x64-cpu.zip"
     $chosenHash = "bd0c06fc55948147d298a35ae8fd7d50952cdf277598e5345632c91fc9bfe6f7"
+    $downloadUrl = "https://github.com/unslothai/llama.cpp/releases/download/$tag/$assetName"
+    $assetSize = 20464202
 } else {
+    $selectedBackend = "vulkan"
     $assetName = "app-b13171-mix-ed41b12-windows-x64-vulkan.zip"
     $chosenHash = "f868443d144d3bcc2ae2b13b8c93f787f47cb09ba1cb88694b399ccd12277cfc"
+    $downloadUrl = "https://github.com/unslothai/llama.cpp/releases/download/$tag/$assetName"
+    $assetSize = 27358908
 }
-$downloadUrl = "https://github.com/unslothai/llama.cpp/releases/download/$tag/$assetName"
-$chosenAsset = [PSCustomObject]@{
-    name = $assetName
-    browser_download_url = $downloadUrl
-    size = if ($Backend -eq "cpu") { 20464202 } else { 27358908 }
-}
-if ($Backend -ne "upstream-vulkan") {
-    $selectedBackend = if ($Backend -eq "cpu") { "cpu" } else { "vulkan" }
-}
+$chosenAsset = [PSCustomObject]@{ name=$assetName; browser_download_url=$downloadUrl; size=$assetSize }
 $installDir = Join-Path (Join-Path (Join-Path $runtimeRoot $runtimeFamily) $tag) $selectedBackend
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 $existing = Get-ChildItem -LiteralPath $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($existing) {
-    Write-Host "Using cached Unsloth llama.cpp $tag" -ForegroundColor Green
+    Write-Host "Using cached $runtimeFamily llama.cpp $tag" -ForegroundColor Green
     Write-Output $existing.FullName
     return
 }
 
-$tempZip = Join-Path $env:TEMP ("amd-unsloth-llama-" + [guid]::NewGuid().ToString("N") + ".zip")
-$tempDir = Join-Path $env:TEMP ("aulrt-" + [guid]::NewGuid().ToString("N"))
+$tempZip = Join-Path $env:TEMP ("amd-llama-" + [guid]::NewGuid().ToString("N") + ".zip")
+$tempDir = Join-Path $env:TEMP ("amdllrt-" + [guid]::NewGuid().ToString("N"))
 try {
-    Write-Host ("Downloading {0} from {1} ({2:N1} MB)..." -f $chosenAsset.name,$tag,($chosenAsset.size / 1MB)) -ForegroundColor Cyan
+    Write-Host ("Downloading {0} ({1:N1} MB)..." -f $chosenAsset.name,($chosenAsset.size / 1MB)) -ForegroundColor Cyan
     Invoke-WebRequest -Uri $chosenAsset.browser_download_url -OutFile $tempZip -Headers @{ "User-Agent" = "AMD-Local-AI-Engine" } -UseBasicParsing
     $actualHash = (Get-FileHash -LiteralPath $tempZip -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actualHash -ne $chosenHash.ToLowerInvariant()) {
@@ -55,12 +51,11 @@ try {
     New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
     Expand-Archive -LiteralPath $tempZip -DestinationPath $tempDir -Force
     $server = Get-ChildItem -LiteralPath $tempDir -Filter "llama-server.exe" -File -Recurse | Select-Object -First 1
-    if (-not $server) { throw "The selected Unsloth archive did not contain llama-server.exe." }
-    New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+    if (-not $server) { throw "The selected archive did not contain llama-server.exe." }
     Copy-Item -Path (Join-Path $server.Directory.FullName "*") -Destination $installDir -Recurse -Force
     $installed = Get-ChildItem -LiteralPath $installDir -Filter "llama-server.exe" -File -Recurse | Select-Object -First 1
-    if (-not $installed) { throw "Unsloth runtime extraction completed but llama-server.exe is missing." }
-    Write-Host ("Installed Unsloth llama.cpp {0} ({1})" -f $tag,$chosenAsset.name) -ForegroundColor Green
+    if (-not $installed) { throw "Runtime extraction completed but llama-server.exe is missing." }
+    Write-Host ("Installed {0} llama.cpp {1}" -f $runtimeFamily,$tag) -ForegroundColor Green
     Write-Output $installed.FullName
 }
 catch {
