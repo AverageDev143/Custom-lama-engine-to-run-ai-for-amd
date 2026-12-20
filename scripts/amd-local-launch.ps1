@@ -295,7 +295,7 @@ if (-not $ServerPath) {
         if (-not (Test-Path $installer -PathType Leaf)) { throw "Private llama.cpp installer not found: $installer" }
         # The installer may emit status text as well as its path. Do not trust
         # pipeline output; verify the installed executable directly on disk.
-        & $installer -Backend $(if ($RuntimeChannel -eq "upstream") { "upstream-vulkan" } else { "auto" })
+        & $installer
         $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
             Sort-Object -Property FullName -Descending | Select-Object -First 1
         if ($privateServer) { $ServerPath = $privateServer.FullName }
