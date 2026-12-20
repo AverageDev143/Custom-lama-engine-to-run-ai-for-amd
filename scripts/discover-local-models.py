@@ -20,10 +20,12 @@ def default_roots() -> list[tuple[str, Path]]:
             p = Path(value).expanduser()
             if p not in [x[1] for x in roots]:
                 roots.append((label, p))
-    # Current LM Studio default. Do not scan legacy cache folders by default:
-    # they can contain orphaned files from older installations and show models
-    # that the user has already removed from the current LM Studio library.
+    # LM Studio supports a configurable model directory. Scan its current
+    # default plus the documented legacy/community paths because existing
+    # installations may still use those locations.
     add("LM Studio", home / ".lmstudio" / "models")
+    add("LM Studio (legacy)", home / ".cache" / "lm-studio" / "models")
+    add("LM Studio (legacy)", home / "lm-studio" / "models")
     # Unsloth Studio uses the Hugging Face Hub cache by default. Respect the
     # same override precedence as huggingface_hub: HF_HUB_CACHE, then HF_HOME,
     # then XDG_CACHE_HOME, then the platform default.
