@@ -4,7 +4,7 @@ param(
  [Parameter(Mandatory=$true)][string]$ServerPath,
  [ValidateRange(40960,262144)][int]$Context=40960,
  [int]$Parallel=1,[int]$Port=9932,[int]$FitTargetMiB=4486,[int]$MaxGpuUsageMiB=7168,
- [string]$GpuLayers="auto",[string]$ApiKey="local-engine",[string]$KvCacheType="q4_0",
+ [string]$GpuLayers="auto",[string]$ApiKey="local-engine",[string]$KvCacheType="f16",
  [Parameter(Mandatory=$true)][string]$OutputProfile,[switch]$BenchmarkOnly
 )
 $ErrorActionPreference="Stop"
@@ -66,9 +66,8 @@ try{
    if($free -lt 2560MB){Write-Warning "Stopping: free system RAM fell below the 2.5 GiB safety reserve.";break}
    $a=@("--model",$Model,"--parallel","$Parallel","--batch-size","$($b.batch)","--ubatch-size","$($b.ubatch)","--fit","on","--fit-target","$FitTargetMiB","--fit-ctx","$Context","--host","127.0.0.1","--port","$Port","--slots","--api-key",$ApiKey)
    if($GpuLayers -eq "0"){$a+=@("--n-gpu-layers","0","--ctx-size","$Context")}elseif($GpuLayers -ne "auto"){$a+=@("--n-gpu-layers",$GpuLayers)}
-   if($supportK -and $supportV -and ($KvCacheType -eq "f16" -or $supportFA)){
-    $a+=@("--cache-type-k",$KvCacheType,"--cache-type-v",$KvCacheType);if($KvCacheType -ne "f16"){$a+=@("--flash-attn","on")}
-   }
+   if($supportFA){$a+=@("--flash-attn","on")}
+   if($supportK -and $supportV){$a+=@("--cache-type-k",$KvCacheType,"--cache-type-v",$KvCacheType)}
    if($c.type -ne "none"){
     $a+=@("--spec-type",$c.type,"--spec-draft-n-max","$($c.n_max)")
     if($c.draft_model){$a+=@("--spec-draft-model",$c.draft_model)}
