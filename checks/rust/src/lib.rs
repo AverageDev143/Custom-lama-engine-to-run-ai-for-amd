@@ -1,16 +1,40 @@
 //! Standalone reliability checks for the AMD Local AI service contract.
 //! CI/test layer only; it does not launch or sit in the inference path.
+
 use std::time::Duration;
 use tokio::time::{timeout, Instant};
 
-pub async fn with_timeout<F, T>(limit: Duration, operation: F) -> Result<T, tokio::time::error::Elapsed>
-where F: std::future::Future<Output = T> {
+pub async fn with_timeout<F, T>(
+    limit: Duration,
+    operation: F,
+) -> Result<T, tokio::time::error::Elapsed>
+where
+    F: std::future::Future<Output = T>,
+{
     timeout(limit, operation).await
 }
 
 pub fn retry_is_safe(method: &str) -> bool {
-    matches!(method.to_ascii_uppercase().as_str(),
-        "GET" | "HEAD" | "PUT" | "DELETE" | "OPTIONS" | "TRACE")
+    matches!(
+        method.to_ascii_uppercase().as_str(),
+        "GET" | "HEAD" | "PUT" | "DELETE" | "OPTIONS" | "TRACE"
+    )
+}
+
+/// Calculate capped exponential backoff with caller-supplied jitter in [0.0, 1.0].
+/// Supplying jitter separately keeps the policy deterministic and easy to test.
+pub fn retry_delay(
+    attempt: u32,
+    base: Duration,
+    maximum: Duration,
+    jitter_fraction: f64,
+) -> Duration {
+    let exponent = attempt.min(31);
+    let factor = 1_u32 << exponent;
+    let raw = base.saturating_mul(factor).min(maximum);
+    let jitter = jitter_fraction.clamp(0.0, 1.0);
+    let adjusted = raw.mul_f64(1.0 + jitter);
+    adjusted.min(maximum)
 }
 
 pub fn body_within_limit(actual_bytes: usize, maximum_bytes: usize) -> bool {
@@ -18,7 +42,10 @@ pub fn body_within_limit(actual_bytes: usize, maximum_bytes: usize) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BreakerState { Closed, Open }
+pub enum BreakerState {
+    Closed,
+    Open,
+}
 
 #[derive(Debug)]
 pub struct CircuitBreaker {
@@ -30,17 +57,31 @@ pub struct CircuitBreaker {
 
 impl CircuitBreaker {
     pub fn new(failure_threshold: u32, reopen_after: Duration) -> Self {
-        Self { failure_threshold: failure_threshold.max(1), failures: 0,
-            reopen_after, open_until: None }
+        Self {
+            failure_threshold: failure_threshold.max(1),
+            failures: 0,
+            reopen_after,
+            open_until: None,
+        }
     }
+
     pub fn state(&self, now: Instant) -> BreakerState {
-        if self.open_until.is_some_and(|until| now < until) { BreakerState::Open }
-        else { BreakerState::Closed }
+        if self.open_until.is_some_and(|until| now < until) {
+            BreakerState::Open
+        } else {
+            BreakerState::Closed
+        }
     }
+
     pub fn permits_request(&self, now: Instant) -> bool {
         self.state(now) == BreakerState::Closed
     }
-    pub fn record_success(&mut self) { self.failures = 0; self.open_until = None; }
+
+    pub fn record_success(&mut self) {
+        self.failures = 0;
+        self.open_until = None;
+    }
+
     pub fn record_failure(&mut self, now: Instant) {
         self.failures = self.failures.saturating_add(1);
         if self.failures >= self.failure_threshold {
@@ -58,7 +99,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn operation_times_out() {
-        let task = async { tokio::time::sleep(Duration::from_secs(30)).await; 7 };
+        let task = async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            7
+        };
         assert!(with_timeout(Duration::from_secs(2), task).await.is_err());
     }
 
@@ -70,6 +114,19 @@ mod tests {
         for method in ["POST", "PATCH", "CONNECT"] {
             assert!(!retry_is_safe(method));
         }
+    }
+
+    #[test]
+    fn exponential_backoff_is_capped_and_jittered() {
+        let base = Duration::from_millis(100);
+        let maximum = Duration::from_secs(1);
+        assert_eq!(retry_delay(0, base, maximum, 0.0), base);
+        assert_eq!(
+            retry_delay(1, base, maximum, 0.5),
+            Duration::from_millis(300)
+        );
+        assert_eq!(retry_delay(20, base, maximum, 0.0), maximum);
+        assert_eq!(retry_delay(0, base, maximum, 10.0), Duration::from_millis(200));
     }
 
     #[test]
@@ -88,7 +145,10 @@ mod tests {
         assert!(!breaker.permits_request(now));
         assert!(breaker.permits_request(now + Duration::from_secs(6)));
         breaker.record_success();
-        assert_eq!(breaker.state(now + Duration::from_secs(6)), BreakerState::Closed);
+        assert_eq!(
+            breaker.state(now + Duration::from_secs(6)),
+            BreakerState::Closed
+        );
     }
 
     #[tokio::test]
@@ -109,7 +169,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tower_service_limit_layer_is_constructible_and_serves_requests() {
+    async fn tower_service_limit_layer_serves_requests() {
         let service = ServiceBuilder::new()
             .layer(ConcurrencyLimitLayer::new(1))
             .service(service_fn(|value: u8| async move {
