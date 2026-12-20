@@ -579,7 +579,7 @@ if ($SpecType -eq "auto") {
 }
 if ($SpecType -ne "none") {
     $argsList += @("--spec-type",$SpecType,"--spec-draft-n-max","$SpecDraftNMax")
-    if ($SpecType -eq "draft-dspark" -and $supportsDraftGpuLayers) {
+    if (($SpecType -eq "draft-dspark" -or $SpecType -eq "draft-dflash2" -or $SpecType -eq "draft-dflash") -and $supportsDraftGpuLayers) {
         # The Unsloth Inkling run guide explicitly uses -ngld 99. Its draft
         # borrows the target embeddings/output head and must follow the target
         # device placement; do not use --spec-draft-device to pin it elsewhere.
