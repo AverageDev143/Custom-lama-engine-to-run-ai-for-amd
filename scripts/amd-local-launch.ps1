@@ -236,10 +236,10 @@ $baseUrl = "http://127.0.0.1:$Port"
 $healthUrl = "$baseUrl/health"
 
 try {
-    $alreadyHealthy = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop
+    Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop | Out-Null
     Write-Warning "A server is already responding on port $Port. Reusing it; verify it is your intended local model server."
 } catch {
-    $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\\"') + '"' })
+    $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\"') + '"' })
     Write-Host "Starting local API at $baseUrl" -ForegroundColor Green
     if (-not $NoMetrics) { Write-Host "Metrics: $baseUrl/metrics" }
     Write-Host "OpenAI API: $baseUrl/v1/chat/completions"
@@ -267,7 +267,7 @@ try {
     Write-Host "Server is healthy. PID: $($serverProcess.Id)" -ForegroundColor Green
 }
 if ($NoTerminalChat) {
-    Write-Host "API is running in the background. Stop it with .\\scripts\\stop-ai.ps1"
+    Write-Host "API is running in the background. Stop it with .\scripts\stop-ai.ps1"
     return
 }
 
@@ -286,20 +286,17 @@ while ($true) {
     $prompt = Read-Host "You"
     if ([string]::IsNullOrWhiteSpace($prompt)) { continue }
     switch -Regex ($prompt.Trim()) {
-        '^/exit$|^/quit
- {
-            Write-Host "Chat closed. The API server remains running; use .\\scripts\\stop-ai.ps1 to stop it."
+        '^/exit$|^/quit$' {
+            Write-Host "Chat closed. The API server remains running; use .\scripts\stop-ai.ps1 to stop it."
             return
         }
-        '^/clear
- {
+        '^/clear$' {
             $messages.Clear()
             $messages.Add(@{ role="system"; content="You are a helpful assistant." })
             Write-Host "Conversation cleared." -ForegroundColor DarkGray
             continue
         }
-        '^/status
- {
+        '^/status$' {
             try { Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3 | Out-Null; Write-Host "API healthy at $baseUrl" -ForegroundColor Green }
             catch { Write-Warning "API health check failed: $_" }
             continue
@@ -318,7 +315,6 @@ while ($true) {
     } catch {
         Write-Warning "Chat request failed: $_"
         if (Test-Path $stderrLog) { Write-Host "Recent server errors:"; Get-Content $stderrLog -Tail 12 }
-        # Remove the failed user turn so a retry doesn't duplicate it.
         if ($messages.Count -gt 1) { $messages.RemoveAt($messages.Count - 1) }
     }
 }
