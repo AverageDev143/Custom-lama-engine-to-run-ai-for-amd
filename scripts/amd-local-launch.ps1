@@ -65,7 +65,10 @@ try {
 foreach ($oldId in $staleIds) {
     try {
         Stop-Process -Id $oldId -Force -ErrorAction Stop
-        Write-Host "Stopped previous AMD Local AI server (PID $oldId)." -ForegroundColor DarkYellow
+        # Do not start another Vulkan instance while the previous process is
+        # still tearing down its device/context handles.
+        Wait-Process -Id $oldId -Timeout 15 -ErrorAction SilentlyContinue
+        Write-Host "Stopped previous AMD Local AI server (PID $oldId) and waited for exit." -ForegroundColor DarkYellow
     } catch {}
 }
 if (Test-Path -LiteralPath $pidFile) { Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue }
@@ -632,6 +635,7 @@ while ($true) {
         Write-Host "Chat closed. Stopping the API server." -ForegroundColor DarkGray
         if ($serverProcess -and -not $serverProcess.HasExited) {
             Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
+            Wait-Process -Id $serverProcess.Id -Timeout 15 -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         }
         $global:LASTEXITCODE = 0
