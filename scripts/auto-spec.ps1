@@ -20,8 +20,9 @@ $ram=[int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory*1KB
 $modelBytes=(Get-Item -LiteralPath $Model).Length
 if($ram -lt 2560MB){throw "Benchmark blocked: less than 2.5 GiB free system RAM. Close applications and retry."}
 $roots=@((Join-Path $env:USERPROFILE ".lmstudio\models"),(Join-Path $env:USERPROFILE ".cache\huggingface\hub"),(Join-Path $env:LOCALAPPDATA "Unsloth"),(Join-Path $env:LOCALAPPDATA "AMDLocalAI\drafters"))|Where-Object{Test-Path -LiteralPath $_ -PathType Container}
+$targetIsInkling=[IO.Path]::GetFileName($Model) -match '(?i)inkling-?2?-?mini|inkling2'
 $drafts=@()
-foreach($root in $roots){try{$drafts+=@(Get-ChildItem -LiteralPath $root -Filter "*.gguf" -File -Recurse -ErrorAction SilentlyContinue|Where-Object{$_.Name -match '(?i)(dspark|dflash|inkling.*draft|draft.*inkling)'})}catch{}}
+foreach($root in $roots){try{$drafts+=@(Get-ChildItem -LiteralPath $root -Filter "*.gguf" -File -Recurse -ErrorAction SilentlyContinue|Where-Object{if($targetIsInkling){$_.Name -match '(?i)inkling'}else{$_.Name -match '(?i)draft'}})}catch{}}
 $drafts=@($drafts|Sort-Object FullName -Unique)
 $candidates=New-Object System.Collections.ArrayList
 [void]$candidates.Add([pscustomobject]@{name="No speculation";type="none";draft_model="";n_max=3})
@@ -37,6 +38,7 @@ foreach($d in $drafts){
   $free=[int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory*1KB
   if($free -lt ($d.Length+2560MB)){Write-Warning "Skipping $($d.Name): draft plus 2.5 GiB Windows reserve exceeds free RAM.";continue}
   [void]$candidates.Add([pscustomobject]@{name="$type - $($d.Name)";type=$type;draft_model=$d.FullName;n_max=3})
+  if($type -in @("draft-dspark","draft-dflash2")){[void]$candidates.Add([pscustomobject]@{name="draft-dflash autodetect - $($d.Name)";type="draft-dflash";draft_model=$d.FullName;n_max=3})}
  }
 }
 # Inkling-2-Mini's native drafter is DSpark, not a conventional MTP head.
