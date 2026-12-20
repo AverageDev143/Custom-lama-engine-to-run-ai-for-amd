@@ -416,6 +416,13 @@ $argsList = @(
     "--port","$Port",
     "--slots"
 )
+# These Inkling GGUFs declare 4096-byte alignment, while their tensor
+# payload offsets are 32-byte aligned. Override the metadata to match the
+# actual layout or llama.cpp rejects fc.weight before model initialization.
+if ([IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
+    $argsList += @("--override-kv","general.alignment=int:32")
+    Write-Host "Inkling GGUF alignment: using verified 32-byte tensor alignment override." -ForegroundColor Cyan
+}
 if ($GpuLayers -eq "0") {
     # CPU mode uses the explicit, RAM-preflight-limited context.
     $argsList += @("--n-gpu-layers","0","--ctx-size","$Context","--fit-ctx","$Context")
@@ -511,7 +518,7 @@ if ($SpecType -eq "none" -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) 
             }
             $draftCache = Join-Path $stateRoot "drafters"
             New-Item -ItemType Directory -Force -Path $draftCache | Out-Null
-            $q4Path = Join-Path $draftCache "Inkling-2-Mini-DFlash2-Q4_K_M.gguf"
+            $q4Path = Join-Path $draftCache "Inkling-2-Mini-DFlash2-Q4_K_M-align32.gguf"
             $needsQuantize = $true
             if (Test-Path -LiteralPath $q4Path -PathType Leaf) {
                 $sourceInfo = Get-Item -LiteralPath $bf16Draft.FullName
@@ -523,7 +530,7 @@ if ($SpecType -eq "none" -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) 
                 $previousErrorActionPreference = $ErrorActionPreference
                 try {
                     $ErrorActionPreference = "Continue"
-                    & $quantizer.FullName $bf16Draft.FullName $q4Path "Q4_K_M"
+                    & $quantizer.FullName "--override-kv" "general.alignment=int:32" $bf16Draft.FullName $q4Path "Q4_K_M"
                     $quantizeExit = $LASTEXITCODE
                 } finally {
                     $ErrorActionPreference = $previousErrorActionPreference
@@ -584,7 +591,7 @@ if ($SpecType -ne "none") {
         # borrows the target embeddings/output head and must follow the target
         # device placement; do not use --spec-draft-device to pin it elsewhere.
         $argsList += @("--n-gpu-layers-draft","99")
-        Write-Host "DSpark draft GPU placement: all draft layers eligible for Vulkan offload (-ngld 99)." -ForegroundColor Cyan
+        Write-Host "Speculative draft GPU placement: all draft layers eligible for Vulkan offload (-ngld 99)." -ForegroundColor Cyan
     }
     if ($SpecType -eq "draft-dspark" -and $helpOutput -match '(?m)--spec-draft-sampling') {
         $argsList += @("--spec-draft-sampling","probabilistic")
