@@ -163,7 +163,13 @@ Get-CimInstance Win32_VideoController | ForEach-Object {
     # Win32_VideoController.AdapterRAM is a 32-bit field on many Windows
     # versions and can truncate/overflow for modern GPUs. Never present it
     # as dedicated VRAM capacity.
-    Write-Host (" - {0} (VRAM capacity: not reliably reported by Windows WMI)" -f $_.Name)
+    $memoryDescription = "VRAM capacity unknown (Windows WMI value is unreliable)"
+    if ($_.Name -match '(?i)Radeon\s*\(TM\)\s*PRO\s*WX\s*8200|Radeon PRO WX 8200') {
+        $memoryDescription = "8 GB dedicated HBM2 (AMD published specification)"
+    } elseif ($_.Name -match '(?i)AMD Radeon Graphics|Radeon\(TM\) Graphics') {
+        $memoryDescription = "integrated GPU; dynamically shared system memory"
+    }
+    Write-Host (" - {0} ({1})" -f $_.Name,$memoryDescription)
 }
 Write-Host ""
 Write-Host "llama.cpp devices:"
