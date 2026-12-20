@@ -7,4 +7,6 @@ publish = false
 [dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "test-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
+
+[dev-dependencies]
 tower = { version = "0.5", features = ["limit", "util"] }
