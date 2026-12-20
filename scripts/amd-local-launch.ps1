@@ -690,7 +690,7 @@ Write-Host ("  {0}  |  Context: {1}  |  API: {2}" -f $(if ($GpuLayers -eq "0") {
 Write-Host "============================================================" -ForegroundColor DarkCyan
 Write-Host "Model: $modelFileName" -ForegroundColor Gray
 Write-Host "API model ID: $modelId" -ForegroundColor DarkGray
-Write-Host "Commands: /clear  /status  /exit" -ForegroundColor DarkGray
+Write-Host "Commands: /clear  /status  /benchmark  /exit" -ForegroundColor DarkGray
 while ($true) {
     Write-Host ""
     Write-Host "YOU" -ForegroundColor Cyan
