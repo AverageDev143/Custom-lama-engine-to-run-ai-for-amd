@@ -11,7 +11,7 @@ $repo = "unslothai/llama.cpp"
 $api = "https://api.github.com/repos/$repo/releases?per_page=30"
 
 function Get-AuthenticodeInventory([string]$Root) {
-    @(Get-ChildItem -LiteralPath $Root -Recurse -File -Include *.exe,*.dll | ForEach-Object {
+    @(Get-ChildItem -LiteralPath $Root -Recurse -File | Where-Object { $_.Extension -in @(".exe",".dll") } | ForEach-Object {
         $sig = Get-AuthenticodeSignature -LiteralPath $_.FullName
         [PSCustomObject]@{ Path=$_.FullName; Status=[string]$sig.Status; Signer=if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { "" } }
     })
@@ -54,7 +54,7 @@ foreach ($release in $releases) {
         $artifact = @($manifest.artifacts | Where-Object { $_.install_kind -eq $kind -and $assetMap.ContainsKey([string]$_.asset_name) } | Select-Object -First 1)
         if ($artifact.Count -eq 0) { continue }
         $assetName = [string]$artifact[0].asset_name
-        $hashEntry = $checksums.artifacts.$assetName
+        $hashEntry = $checksums.artifacts.PSObject.Properties[$assetName].Value
         if (-not $hashEntry -or [string]$hashEntry.sha256 -notmatch '^[0-9a-fA-F]{64}$') { continue }
         $chosen = $release
         $chosenAsset = $assetMap[$assetName]
