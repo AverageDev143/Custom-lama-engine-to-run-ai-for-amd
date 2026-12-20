@@ -482,6 +482,7 @@ if ($SpecType -eq "none" -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) 
         Select-Object -First 1
     if ($autoDraft) {
         $SpecType = "draft-dspark"
+        $SpecDraftNMax = 3
         $SpecDraftModel = $autoDraft.FullName
         Write-Host ("Auto-enabled native Inkling DSpark draft: {0}" -f $SpecDraftModel) -ForegroundColor Cyan
     } else {
@@ -520,6 +521,10 @@ if ($SpecType -eq "auto") {
 }
 if ($SpecType -ne "none") {
     $argsList += @("--spec-type",$SpecType,"--spec-draft-n-max","$SpecDraftNMax")
+    if ($SpecType -eq "draft-dspark" -and $helpOutput -match '(?m)--spec-draft-sampling') {
+        $argsList += @("--spec-draft-sampling","probabilistic")
+        Write-Host "Inkling DSpark draft sampling: probabilistic." -ForegroundColor Cyan
+    }
     if ($SpecDraftModel) {
         if (-not (Test-Path $SpecDraftModel -PathType Leaf)) { throw "Speculative draft model not found: $SpecDraftModel" }
         $argsList += @("--spec-draft-model",(Resolve-Path $SpecDraftModel).Path)
