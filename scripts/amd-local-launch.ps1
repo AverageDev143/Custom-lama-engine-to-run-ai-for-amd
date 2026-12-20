@@ -448,6 +448,7 @@ $supportsCacheTypeK = $helpOutput -match '(?m)--cache-type-k'
 $supportsCacheTypeV = $helpOutput -match '(?m)--cache-type-v'
 $supportsDraftCacheTypeK = $helpOutput -match '(?m)--spec-draft-type-k'
 $supportsDraftCacheTypeV = $helpOutput -match '(?m)--spec-draft-type-v'
+$supportsDraftGpuLayers = $helpOutput -match '(?m)--n-gpu-layers-draft|--gpu-layers-draft|-ngld'
 $supportsFlashAttention = $helpOutput -match '(?m)--flash-attn'
 $supportsJinja = $helpOutput -match '(?m)--jinja'
 
@@ -502,7 +503,8 @@ if ($SpecType -eq "none" -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) 
         Select-Object -First 1
     if ($autoDraft) {
         $SpecType = "draft-dspark"
-        $SpecDraftNMax = 3
+        # Unsloth Studio reports 2 as its measured fastest Inkling setting.
+        $SpecDraftNMax = 2
         $SpecDraftModel = $autoDraft.FullName
         Write-Host ("Auto-enabled native Inkling DSpark draft: {0}" -f $SpecDraftModel) -ForegroundColor Cyan
     } else {
@@ -541,6 +543,13 @@ if ($SpecType -eq "auto") {
 }
 if ($SpecType -ne "none") {
     $argsList += @("--spec-type",$SpecType,"--spec-draft-n-max","$SpecDraftNMax")
+    if ($SpecType -eq "draft-dspark" -and $supportsDraftGpuLayers) {
+        # The Unsloth Inkling run guide explicitly uses -ngld 99. Its draft
+        # borrows the target embeddings/output head and must follow the target
+        # device placement; do not use --spec-draft-device to pin it elsewhere.
+        $argsList += @("--n-gpu-layers-draft","99")
+        Write-Host "DSpark draft GPU placement: all draft layers eligible for Vulkan offload (-ngld 99)." -ForegroundColor Cyan
+    }
     if ($SpecType -eq "draft-dspark" -and $helpOutput -match '(?m)--spec-draft-sampling') {
         $argsList += @("--spec-draft-sampling","probabilistic")
         Write-Host "Inkling DSpark draft sampling: probabilistic." -ForegroundColor Cyan
