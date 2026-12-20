@@ -341,7 +341,7 @@ try {
     if (-not $NoMetrics) { Write-Host "Metrics: $baseUrl/metrics" }
     Write-Host "OpenAI API: $baseUrl/v1/chat/completions"
     Write-Host "Models:     $baseUrl/v1/models"
-    Write-Host ("Safety: context={0}, batch=512, ubatch=128, GPU cap={1} MiB, fit reserve={2} MiB, parallel={3}" -f $(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$MaxGpuUsageMiB,$FitTargetMiB,$Parallel)
+    Write-Host ("Safety: context={0}, batch=512, ubatch=256, GPU cap={1} MiB, fit reserve={2} MiB, parallel={3}" -f $(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$MaxGpuUsageMiB,$FitTargetMiB,$Parallel)
     $quotedArgs = @($argsList | ForEach-Object { '"' + ([string]$_).Replace('"','\"') + '"' })
     if ($GpuLayers -eq "0") {
         Write-Host ("Starting CPU server with context {0:N0}." -f $Context) -ForegroundColor Cyan
