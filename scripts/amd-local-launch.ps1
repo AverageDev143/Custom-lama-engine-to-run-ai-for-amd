@@ -796,13 +796,16 @@ try {
 $messages = New-Object 'System.Collections.Generic.List[object]'
 $messages.Add(@{ role="system"; content="You are a helpful assistant." })
 Write-Host ""
-Write-Host "============================================================" -ForegroundColor DarkCyan
-Write-Host "  AMD LOCAL ENGINE" -ForegroundColor Cyan
-Write-Host ("  {0}  |  Context: {1}  |  API: {2}" -f $(if ($GpuLayers -eq "0") { "CPU inference" } else { "Vulkan accelerated" }),$contextDisplay,$Port) -ForegroundColor DarkGray
-Write-Host "============================================================" -ForegroundColor DarkCyan
-Write-Host "Model: $modelFileName" -ForegroundColor Gray
-Write-Host "API model ID: $modelId" -ForegroundColor DarkGray
-Write-Host "Commands: /clear  /status  /benchmark  /recover  /exit" -ForegroundColor DarkGray
+Write-Host ("  " + ([char]0x2554) + ("═" * 58) + ([char]0x2557)) -ForegroundColor DarkCyan
+Write-Host ("  " + ([char]0x2551) + "  AMD LOCAL  " + ([char]0x2500) + "  INFERENCE SESSION".PadRight(46) + ([char]0x2551)) -ForegroundColor Cyan
+Write-Host ("  " + ([char]0x2551) + (" " * 58) + ([char]0x2551)) -ForegroundColor DarkCyan
+Write-Host ("  " + ([char]0x2551) + ("  {0}  |  Context: {1}  |  API: {2}" -f $(if ($GpuLayers -eq "0") { "CPU" } else { "VULKAN" }),$contextDisplay,$Port).PadRight(58) + ([char]0x2551)) -ForegroundColor Gray
+Write-Host ("  " + ([char]0x255A) + ("═" * 58) + ([char]0x255D)) -ForegroundColor DarkCyan
+Write-Host ("  MODEL  ") -NoNewline -ForegroundColor DarkGray
+Write-Host $modelFileName -ForegroundColor White
+Write-Host ("  API ID ") -NoNewline -ForegroundColor DarkGray
+Write-Host $modelId -ForegroundColor DarkGray
+Write-Host "  /clear  /status  /benchmark  /recover  /exit" -ForegroundColor DarkGray
 while ($true) {
     Write-Host ""
     Write-Host "YOU" -ForegroundColor Cyan
@@ -868,20 +871,28 @@ while ($true) {
             ConvertTo-Json -InputObject @{ __error=$_.Exception.Message } -Compress
         }
     }
-    # Minimal, quiet status line inspired by modern coding-assistant CLIs.
-    $frames = @([char]0x2733,[char]0x2736,[char]0x2734,[char]0x2737)
+    # Animated inference HUD: compact terminal-native motion, no extra
+    # dependencies, and no changes to request timing or model execution.
+    $frames = @([char]0x280B,[char]0x2819,[char]0x2839,[char]0x2838,[char]0x283C,[char]0x2834,[char]0x2826,[char]0x2827,[char]0x2807,[char]0x280F)
+    $wave = @([char]0x2581,[char]0x2583,[char]0x2585,[char]0x2587,[char]0x2588,[char]0x2586,[char]0x2584,[char]0x2582)
     $frame = 0
     $watch = [Diagnostics.Stopwatch]::StartNew()
     Write-Host ""
     while ($job.State -eq "Running") {
         $elapsed = [math]::Floor($watch.Elapsed.TotalSeconds)
         $spinner = [string]$frames[$frame % $frames.Count]
-        Write-Host (([char]13).ToString() + "  {0} Thinking... {1}s" -f $spinner,$elapsed) -NoNewline -ForegroundColor DarkGray
+        $bars = ""
+        for ($bar = 0; $bar -lt 14; $bar++) {
+            $waveIndex = ([math]::Abs(($bar * 3 + $frame) % $wave.Count))
+            $bars += [string]$wave[$waveIndex]
+        }
+        $line = ([char]13).ToString() + "  " + $spinner + "  GENERATING  " + $bars + "  " + ("{0:00}:{1:00}" -f [math]::Floor($elapsed / 60),($elapsed % 60)) + "  "
+        Write-Host $line -NoNewline -ForegroundColor Cyan
         $frame++
-        Wait-Job -Job $job -Timeout 0.16 | Out-Null
+        Wait-Job -Job $job -Timeout 0.12 | Out-Null
     }
     $watch.Stop()
-    Write-Host (([char]13).ToString() + (" " * 32) + ([char]13).ToString()) -NoNewline
+    Write-Host (([char]13).ToString() + (" " * 76) + ([char]13).ToString()) -NoNewline
     $jobText = Receive-Job -Job $job -ErrorAction SilentlyContinue | Out-String
     Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
     try {
