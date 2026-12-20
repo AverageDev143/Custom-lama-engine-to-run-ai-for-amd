@@ -19,6 +19,7 @@ param(
     [string]$SpecDraftModel,
     [switch]$AllowLowMemory,
     [switch]$NoMoeCacheFit,
+    [switch]$NoFlashAttention,
     [switch]$NoLazyLoading,
     [switch]$NoMetrics,
     [switch]$CpuOnly,
@@ -430,12 +431,16 @@ $supportsDraftCacheTypeV = $helpOutput -match '(?m)--spec-draft-type-v'
 $supportsFlashAttention = $helpOutput -match '(?m)--flash-attn'
 $supportsJinja = $helpOutput -match '(?m)--jinja'
 
-# Keep Flash Attention enabled independently of KV-cache precision.
-# Start with F16 K/V for the Vega WX 8200 compatibility test; quantized KV
-# formats can be opted into later after a stable baseline is established.
+# Keep Flash Attention independent of KV-cache precision. It can be disabled
+# for a controlled Vulkan compatibility test without changing the 40K context.
 if ($supportsFlashAttention) {
-    $argsList += @("--flash-attn","on")
-    Write-Host "Flash Attention: enabled." -ForegroundColor Green
+    if ($NoFlashAttention) {
+        $argsList += @("--flash-attn","off")
+        Write-Host "Flash Attention: disabled (diagnostic mode)." -ForegroundColor Yellow
+    } else {
+        $argsList += @("--flash-attn","on")
+        Write-Host "Flash Attention: enabled." -ForegroundColor Green
+    }
 } else {
     Write-Warning "This llama.cpp build does not advertise Flash Attention."
 }
