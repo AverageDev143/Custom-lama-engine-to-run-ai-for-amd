@@ -275,6 +275,18 @@ Use `--backend-sampling` to run supported target-model samplers on the model bac
 
 Unsupported samplers and device layouts fall back to CPU sampling. Tensor split mode does not support backend sampling. A fixed seed produces repeatable random draws, but stochastic CPU and backend sampling can still select different tokens because floating-point operations can differ between implementations and devices. Use greedy sampling when exact output matching is required.
 
+### Inkling-2-Mini: DFlash2, DSpark, and MTP
+
+Inkling-2-Mini's native drafter is **DSpark**, exported from the checkpoint's \`mtp.safetensors\`. It is not a conventional MTP head, so \`draft-mtp\` is not the correct mode for this model. Use a mainline-format DSpark GGUF with \`-SpecType draft-dspark\`; the mainline-format drafter is distributed as a \`.gguf_file\` and should be renamed to \`.gguf\` after download. The BF16 mainline drafter is about 749 MB; a Q8_0 mainline variant is about 0.50 GB. See the [Unsloth Inkling DSpark README](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/blob/main/dspark/README.md) for exact file paths and format notes.
+
+Example (after downloading and renaming the mainline Q8_0 drafter):
+
+\`\`\`powershell
+.\run-ai.ps1 -RuntimeChannel upstream -SpecType draft-dspark -SpecDraftModel "$env:LOCALAPPDATA\AMDLocalAI\drafters\dspark-Inkling-2-Mini-Q8_0.gguf" -SpecDraftNMax 3
+\`\`\`
+
+DFlash2 is a separate compatible drafter and uses \`-SpecType draft-dflash2\`. Do not expect either drafter to improve prompt prefill: speculative decoding primarily reduces autoregressive decode time. For Inkling, compare decode speed and draft acceptance statistics separately from prompt-processing speed. Scheduler fix #33256 is what allows the launcher to raise Inkling's micro-batch from 28 to 512, targeting the prefill bottleneck.
+
 ### Synthetic Acceptance
 
 `llama-server` and `llama-cli` can replace normal speculative verification with synthetic decisions for benchmarking. The generated output is not valid model output because accepted draft tokens do not have to match the target model.
