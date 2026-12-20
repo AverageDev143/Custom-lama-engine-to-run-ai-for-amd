@@ -13,6 +13,8 @@ param(
     [ValidatePattern('^(auto|[0-9]+)$')][string]$GpuLayers = "auto",
     [ValidateSet("none","auto","draft-mtp","draft-simple","draft-eagle3","draft-dflash","draft-dflash2","draft-dspark","draft-lilicorr","ngram-cache","ngram-simple","ngram-map-k","ngram-map-k4v","ngram-mod")][string]$SpecType = "none",
     [ValidateRange(1,64)][int]$SpecDraftNMax = 7,
+    [ValidateRange(0,2048)][int]$BatchSizeOverride = 0,
+    [ValidateRange(0,2048)][int]$UbatchSizeOverride = 0,
     [ValidateSet("f16","bf16","q8_0","q4_0","q4_1","iq4_nl","q5_0","q5_1")][string]$KvCacheType = "q4_0",
     [string]$SpecDraftModel,
     [switch]$AllowLowMemory,
@@ -376,6 +378,12 @@ if ([IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
     $ubatchSize = 64
     Write-Host "Inkling-2-Mini profile: batch=128, ubatch=64 (stability profile)." -ForegroundColor Yellow
 }
+if ($BatchSizeOverride -gt 0 -or $UbatchSizeOverride -gt 0) {
+    if ($BatchSizeOverride -lt 64 -or $UbatchSizeOverride -lt 32 -or $UbatchSizeOverride -gt $BatchSizeOverride) { throw "Invalid benchmark batch profile." }
+    $batchSize = $BatchSizeOverride
+    $ubatchSize = $UbatchSizeOverride
+    Write-Host ("Using benchmark-selected batch={0}, ubatch={1}." -f $batchSize,$ubatchSize) -ForegroundColor Cyan
+}
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
     "--parallel","$Parallel",
@@ -724,7 +732,7 @@ while ($true) {
         $selected = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
         Write-Host ("Selected {0}: batch={1}, ubatch={2}, decode={3:N2} tok/s, prefill={4:N2} tok/s" -f $selected.name,$selected.batch,$selected.ubatch,$selected.decode_tps,$selected.prefill_tps) -ForegroundColor Green
         Write-Host "Restarting chat with the selected profile..." -ForegroundColor Cyan
-        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch
         return
     }
     $messages.Add(@{ role="user"; content=$prompt })
