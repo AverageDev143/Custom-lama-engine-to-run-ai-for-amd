@@ -367,8 +367,8 @@ $batchSize = 512
 $ubatchSize = 256
 if ([IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
     $batchSize = 512
-    $ubatchSize = 512
-    Write-Host "Inkling-2-Mini profile: batch=512, ubatch=512 (post-#33256 scheduler fix)." -ForegroundColor Green
+    $ubatchSize = 128
+    Write-Host "Inkling-2-Mini profile: batch=512, ubatch=128 (safer Vulkan compute-buffer size)." -ForegroundColor Green
 }
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
@@ -522,19 +522,44 @@ if ($NoTerminalChat) {
     return
 }
 
-# Terminal chat client with a live generation spinner and server timing metrics.
+# Resolve the actual model ID and the context llama.cpp selected after --fit.
+$modelFileName = [IO.Path]::GetFileNameWithoutExtension((Resolve-Path $Model).Path)
+$modelId = $modelFileName
 try {
-    $modelList = Invoke-RestMethod -Uri "$baseUrl/v1/models" -TimeoutSec 10
-    $modelId = [string]$modelList.data[0].id
-} catch { $modelId = "local-model" }
+    $modelList = Invoke-RestMethod -Uri "$baseUrl/v1/models" -Headers @{ Authorization = "Bearer $ApiKey" } -TimeoutSec 10
+    if ($modelList.data -and $modelList.data.Count -gt 0 -and
+        -not [string]::IsNullOrWhiteSpace([string]$modelList.data[0].id)) {
+        $modelId = [string]$modelList.data[0].id
+    }
+} catch {
+    Write-Warning "Could not query /v1/models; using the selected GGUF filename as the model ID. $($_.Exception.Message)"
+}
+$actualContext = $null
+for ($contextAttempt = 0; $contextAttempt -lt 10 -and -not $actualContext; $contextAttempt++) {
+    foreach ($logPath in @($stdoutLog,$stderrLog)) {
+        if (Test-Path -LiteralPath $logPath) {
+            $logText = Get-Content -LiteralPath $logPath -Raw -ErrorAction SilentlyContinue
+            $contextMatch = [regex]::Match($logText,'(?im)\bn_ctx\s*=\s*(\d+)')
+            if ($contextMatch.Success) {
+                $actualContext = [int]$contextMatch.Groups[1].Value
+                break
+            }
+        }
+    }
+    if (-not $actualContext) { Start-Sleep -Milliseconds 300 }
+}
+if ($actualContext) { $contextDisplay = "{0:N0}" -f $actualContext }
+elseif ($GpuLayers -eq "0") { $contextDisplay = "{0:N0} (requested)" -f $Context }
+else { $contextDisplay = "not reported by this build" }
 $messages = New-Object 'System.Collections.Generic.List[object]'
 $messages.Add(@{ role="system"; content="You are a helpful assistant." })
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor DarkCyan
 Write-Host "  AMD LOCAL ENGINE" -ForegroundColor Cyan
-Write-Host ("  {0}  |  Context: {1}  |  API: {2}" -f $(if ($GpuLayers -eq "0") { "CPU inference" } else { "Vulkan accelerated" }),$(if ($GpuLayers -eq "0") { "$Context" } else { "auto-fit" }),$Port) -ForegroundColor DarkGray
+Write-Host ("  {0}  |  Context: {1}  |  API: {2}" -f $(if ($GpuLayers -eq "0") { "CPU inference" } else { "Vulkan accelerated" }),$contextDisplay,$Port) -ForegroundColor DarkGray
 Write-Host "============================================================" -ForegroundColor DarkCyan
-Write-Host "Model: $modelId" -ForegroundColor Gray
+Write-Host "Model: $modelFileName" -ForegroundColor Gray
+Write-Host "API model ID: $modelId" -ForegroundColor DarkGray
 Write-Host "Commands: /clear  /status  /exit" -ForegroundColor DarkGray
 while ($true) {
     Write-Host ""
