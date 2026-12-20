@@ -274,10 +274,31 @@ if (-not $ServerPath) {
         if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
             throw "Official llama.cpp v1.2.0 Vulkan installer not found: $installer"
         }
-        & $installer
+        $installerOutput = @(& $installer)
+        if ($LASTEXITCODE -ne 0) {
+            throw "The isolated official llama.cpp installer failed (exit $LASTEXITCODE)."
+        }
+        # The installer writes the verified executable path to the success
+        # pipeline. Capture it explicitly; otherwise ServerPath remains unset.
+        $installedServerPath = [string]($installerOutput | Where-Object {
+            $_ -is [string] -and $_.Trim().EndsWith("llama-server.exe",[StringComparison]::OrdinalIgnoreCase)
+        } | Select-Object -Last 1)
+        if ([string]::IsNullOrWhiteSpace($installedServerPath) -or
+            -not (Test-Path -LiteralPath $installedServerPath -PathType Leaf)) {
+            throw "The installer completed without returning a valid isolated llama-server.exe path."
+        }
+        $ServerPath = [IO.Path]::GetFullPath($installedServerPath)
     }
 }
-if (-not $ServerPath -or -not (Test-Path $ServerPath -PathType Leaf)) { throw "llama-server.exe is unavailable. Re-run to install the private runtime, or pass -ServerPath explicitly." }
+$expectedRuntimeRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "AMDLocalAI\\llama.cpp\\upstream\\v1.2.0\\vulkan"))
+$actualServerPath = [IO.Path]::GetFullPath($ServerPath)
+if (-not $actualServerPath.StartsWith($expectedRuntimeRoot + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
+    throw "Runtime isolation check failed. The official v1.2.0 launcher may only use its private runtime under $expectedRuntimeRoot. Remove -ServerPath overrides."
+}
+if (-not (Test-Path -LiteralPath $actualServerPath -PathType Leaf)) {
+    throw "The isolated official llama.cpp v1.2.0 server is unavailable: $actualServerPath"
+}
+$ServerPath = $actualServerPath
 $os = Get-CimInstance Win32_OperatingSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $computer = Get-CimInstance Win32_ComputerSystem
