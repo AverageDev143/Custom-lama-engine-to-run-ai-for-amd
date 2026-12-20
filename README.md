@@ -15,7 +15,7 @@ A Windows-first local inference runtime built on [llama.cpp](https://github.com/
 
 ## Windows 11 quick start
 
-Requirements: PowerShell 5.1+, Python 3, a working llama-server.exe, and a Vulkan-enabled server plus compatible AMD driver for GPU offload.
+Requirements: PowerShell 5.1+, Python 3, internet access for the first runtime install, and a compatible AMD Vulkan driver for GPU offload. The launcher automatically downloads the official Windows x64 Vulkan llama.cpp release into this checkout's `.runtime/llama.cpp/` folder, falling back to the CPU archive if needed.
 
 Build from a Visual Studio 2022 Developer PowerShell with CMake and Vulkan SDK:
 
@@ -39,7 +39,7 @@ Or select a model explicitly:
 .\run-ai.ps1 "D:\Models\model.gguf"
 ~~~
 
-The launcher automatically searches the documented Vulkan build output as well as the standard llama.cpp build folders. You can still pass advanced launcher options, for example:
+The launcher prefers its private runtime and local build folders. It never searches the global PATH for `llama-server.exe`, so it will not accidentally use another application's runtime. The private download is ignored by Git and stays inside this project. Pass `-ServerPath` only to explicitly override it. Advanced options:
 
 ~~~powershell
 .\run-ai.ps1 "D:\Models\model.gguf" -Context 4096 -GpuLayers auto
