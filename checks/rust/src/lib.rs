@@ -126,7 +126,10 @@ mod tests {
             Duration::from_millis(300)
         );
         assert_eq!(retry_delay(20, base, maximum, 0.0), maximum);
-        assert_eq!(retry_delay(0, base, maximum, 10.0), Duration::from_millis(200));
+        assert_eq!(
+            retry_delay(0, base, maximum, 10.0),
+            Duration::from_millis(200)
+        );
     }
 
     #[test]
