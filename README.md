@@ -6,7 +6,8 @@ A Windows-first local inference runtime built on [llama.cpp](https://github.com/
 
 ## Features
 
-- Windows PowerShell launcher and local GGUF discovery.
+- Windows PowerShell launcher, local GGUF discovery, and interactive terminal chat.
+- Local OpenAI-compatible API with Hermes/client setup helper.
 - Available-RAM preflight and context-size reduction.
 - Vulkan device enumeration and GPU layer offload.
 - Automatic speculative selection by measured decode throughput.
@@ -45,7 +46,7 @@ The launcher prefers its private runtime and local build folders. It never searc
 .\run-ai.ps1 "D:\Models\model.gguf" -Context 4096 -GpuLayers auto
 ~~~
 
-Use -GpuLayers 0 for a CPU-only control run. The API binds to 127.0.0.1 by default.
+Use -GpuLayers 0 for a CPU-only control run. The API binds to 127.0.0.1 by default, uses the local API key local-engine, and offers terminal chat in the same PowerShell window. Type /exit to leave chat while keeping the API server running; stop it with .\\scripts\\stop-ai.ps1. Configure Hermes and other OpenAI-compatible clients with .\\scripts\\setup-clients.ps1. See [OpenAI-compatible API and client setup](docs/openai-compatible-api.md).
 
 ## Automatic speculative selection
 
@@ -99,6 +100,7 @@ Keep model, quantization, context, prompt, output length, GPU layers, and backgr
 ## Documentation
 
 - [Windows Vulkan and automatic speculative selection](docs/windows-egpu-performance.md)
+- [OpenAI-compatible API and client setup](docs/openai-compatible-api.md)
 - [Speculative decoding methods](docs/speculative.md)
 - [Adaptive runtime and model discovery](docs/strata-inspired-runtime.md)
 - [Intel Mac performance notes](docs/intel-mac-performance.md)
