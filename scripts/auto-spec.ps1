@@ -19,7 +19,15 @@ $supportK=$help -match '(?m)--cache-type-k';$supportV=$help -match '(?m)--cache-
 $ram=[int64](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory*1KB
 $modelBytes=(Get-Item -LiteralPath $Model).Length
 if($ram -lt 2560MB){throw "Benchmark blocked: less than 2.5 GiB free system RAM. Close applications and retry."}
-$roots=@((Join-Path $env:USERPROFILE ".lmstudio\models"),(Join-Path $env:USERPROFILE ".cache\huggingface\hub"),(Join-Path $env:LOCALAPPDATA "Unsloth"),(Join-Path $env:LOCALAPPDATA "AMDLocalAI\drafters"))|Where-Object{Test-Path -LiteralPath $_ -PathType Container}
+$roots=@(
+ (Join-Path $env:USERPROFILE ".lmstudio\models"),
+ (Join-Path $env:USERPROFILE ".cache\lm-studio\models"),
+ (Join-Path $env:LOCALAPPDATA "Unsloth"),
+ (Join-Path $env:LOCALAPPDATA "AMDLocalAI\drafters"),
+ $env:HF_HUB_CACHE,
+ $(if($env:HF_HOME){Join-Path $env:HF_HOME "hub"}else{Join-Path $env:USERPROFILE ".cache\huggingface\hub"}),
+ $(if($env:XDG_CACHE_HOME -and -not $env:HF_HOME -and -not $env:HF_HUB_CACHE){Join-Path $env:XDG_CACHE_HOME "huggingface\hub"}else{$null})
+)|Where-Object{$_ -and (Test-Path -LiteralPath $_ -PathType Container)}|Select-Object -Unique
 $targetIsInkling=[IO.Path]::GetFileName($Model) -match '(?i)inkling-?2?-?mini|inkling2'
 $drafts=@()
 foreach($root in $roots){try{$drafts+=@(Get-ChildItem -LiteralPath $root -Filter "*.gguf" -File -Recurse -ErrorAction SilentlyContinue|Where-Object{if($targetIsInkling){$_.Name -match '(?i)inkling'}else{$_.Name -match '(?i)draft'}})}catch{}}
@@ -43,7 +51,7 @@ foreach($d in $drafts){
 }
 # Inkling-2-Mini's native drafter is DSpark, not a conventional MTP head.
 # Do not trial draft-mtp merely because the server advertises that CLI mode.
-$batches=@([pscustomobject]@{batch=128;ubatch=64},[pscustomobject]@{batch=160;ubatch=80},[pscustomobject]@{batch=192;ubatch=96})
+$batches=@([pscustomobject]@{batch=128;ubatch=64}) # 160/80 already triggered Vulkan device loss on this WX 8200 setup.
 $results=New-Object System.Collections.ArrayList;$gpuFault=$false
 function Stop-Trial($p){if($p -and -not $p.HasExited){try{Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue;$p.WaitForExit()}catch{}}}
 function Measure-Once($port,$key,$prompt){
@@ -71,7 +79,7 @@ try{
    if($c.type -ne "none"){
     $a+=@("--spec-type",$c.type,"--spec-draft-n-max","$($c.n_max)")
     if($c.draft_model){$a+=@("--spec-draft-model",$c.draft_model)}
-    if($c.type -in @("draft-dflash","draft-dflash2")){if($supportFA -and -not ($a -contains "--flash-attn")){$a+=@("--flash-attn","on")};if($help -match '(?m)--jinja'){$a+="--jinja"}}
+    if($c.type -in @("draft-dflash","draft-dflash2","draft-dspark")){if($supportFA -and -not ($a -contains "--flash-attn")){$a+=@("--flash-attn","on")};if($help -match '(?m)--jinja'){$a+="--jinja"}}
    }
    $tag=("{0}-b{1}-u{2}" -f ($c.type -replace '[^a-zA-Z0-9_-]','_'),$b.batch,$b.ubatch)
    $log=Join-Path $logRoot "$tag.log";$err="$log.err";$p=$null
