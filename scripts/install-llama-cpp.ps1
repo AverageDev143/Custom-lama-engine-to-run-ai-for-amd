@@ -1,14 +1,11 @@
 # Installs the Unsloth llama.cpp fork's Windows Vulkan prebuilt into a private per-user cache.
-# Release assets and SHA-256 values are selected from the fork's published manifest.
+# Uses pinned official Unsloth Windows x64 assets with GitHub-published SHA-256 digests.
 [CmdletBinding()]
 param([ValidateSet("auto","vulkan","cpu")][string]$Backend = "auto")
 $ErrorActionPreference = "Stop"
 
 $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\unsloth"
 New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
-$headers = @{ "User-Agent" = "AMD-Local-AI-Engine"; "Accept" = "application/vnd.github+json" }
-$repo = "unslothai/llama.cpp"
-$api = "https://api.github.com/repos/$repo/releases?per_page=30"
 
 function Get-AuthenticodeInventory([string]$Root) {
     @(Get-ChildItem -LiteralPath $Root -Recurse -File | Where-Object { $_.Extension -in @(".exe",".dll") } | ForEach-Object {
@@ -32,23 +29,21 @@ function Assert-RuntimeSignatures([string]$Root) {
     }
 }
 
-# Pin a real, published Unsloth Windows x64 Vulkan release instead of
-# depending on release-list discovery or optional API digest fields.
+# Pin official Unsloth Windows x64 assets and their GitHub-published SHA-256 digests.
 $tag = "b13171-mix-ed41b12"
-$assetName = "app-b13171-mix-ed41b12-windows-x64-vulkan.zip"
+if ($Backend -eq "cpu") {
+    $assetName = "app-b13171-mix-ed41b12-windows-x64-cpu.zip"
+    $chosenHash = "bd0c06fc55948147d298a35ae8fd7d50952cdf277598e5345632c91fc9bfe6f7"
+} else {
+    $assetName = "app-b13171-mix-ed41b12-windows-x64-vulkan.zip"
+    $chosenHash = "f868443d144d3bcc2ae2b13b8c93f787f47cb09ba1cb88694b399ccd12277cfc"
+}
 $downloadUrl = "https://github.com/unslothai/llama.cpp/releases/download/$tag/$assetName"
-$chosenHash = "f868443d144d3bcc2ae2b13b8c93f787f47cb09ba1cb88694b399ccd12277cfc"
 $chosenAsset = [PSCustomObject]@{
     name = $assetName
     browser_download_url = $downloadUrl
-    size = 27358908
-    digest = "sha256:$chosenHash"
+    size = if ($Backend -eq "cpu") { 20464202 } else { 27358908 }
 }
-if ($Backend -eq "cpu") {
-    throw "This pinned installer currently targets the Unsloth Windows x64 Vulkan build. Use -Backend auto or -Backend vulkan."
-}
-$installDir = Join-Path $runtimeRoot $tag
-$tag = [string]$chosen.tag_name
 $installDir = Join-Path $runtimeRoot $tag
 $existing = Get-ChildItem -LiteralPath $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($existing) {
