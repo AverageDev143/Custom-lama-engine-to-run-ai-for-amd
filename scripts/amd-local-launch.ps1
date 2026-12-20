@@ -70,20 +70,27 @@ if ($Context -gt $preflightResult.recommended_context) {
 }
 Write-Host ("Preflight: {0} GiB model; {1} GiB RAM available; risk={2}" -f $preflightResult.model_size_gib,$preflightResult.available_ram_gib,$preflightResult.risk) -ForegroundColor Cyan
 if (-not $ServerPath) {
+    # Prefer this project's own runtime and build outputs. Never borrow a
+    # globally installed server that may belong to LM Studio or another app.
+    $runtimeRoot = Join-Path $PSScriptRoot "..\.runtime\llama.cpp"
     $candidates = @(
+        (Join-Path $runtimeRoot "current\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build\bin\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build\bin\Release\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build\bin\RelWithDebInfo\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\llama-server.exe"),
         (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\Release\llama-server.exe")
     )
-    $ServerPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    $ServerPath = $candidates | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $ServerPath) {
+        $installer = Join-Path $PSScriptRoot "install-llama-cpp.ps1"
+        if (-not (Test-Path $installer -PathType Leaf)) { throw "Private llama.cpp installer not found: $installer" }
+        $installOutput = & $installer -Backend auto
+        $ServerPath = @($installOutput | Where-Object { $_ -is [string] -and (Test-Path $_ -PathType Leaf) } | Select-Object -Last 1)
+        if ($ServerPath.Count -gt 0) { $ServerPath = $ServerPath[0] } else { $ServerPath = $null }
+    }
 }
-if (-not $ServerPath) {
-    $cmd = Get-Command "llama-server.exe" -ErrorAction SilentlyContinue
-    if ($cmd) { $ServerPath = $cmd.Source }
-}
-if (-not $ServerPath -or -not (Test-Path $ServerPath)) { throw "llama-server.exe not found. Build llama.cpp or pass -ServerPath." }
+if (-not $ServerPath -or -not (Test-Path $ServerPath -PathType Leaf)) { throw "llama-server.exe is unavailable. Re-run to install the private runtime, or pass -ServerPath explicitly." }
 $os = Get-CimInstance Win32_OperatingSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $computer = Get-CimInstance Win32_ComputerSystem
