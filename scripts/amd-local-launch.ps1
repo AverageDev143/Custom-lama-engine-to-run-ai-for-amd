@@ -426,8 +426,13 @@ $supportsJinja = $helpOutput -match '(?m)--jinja'
 # Q4_0 substantially reduces long-context KV memory; some backend/build
 # combinations may reject it, so only pass flags advertised by this binary.
 if ($supportsCacheTypeK -and $supportsCacheTypeV) {
-    $argsList += @("--cache-type-k",$KvCacheType,"--cache-type-v",$KvCacheType)
-    Write-Host ("KV cache quantization: K={0}, V={0}." -f $KvCacheType) -ForegroundColor Green
+    if ($KvCacheType -eq "f16" -or $supportsFlashAttention) {
+        $argsList += @("--cache-type-k",$KvCacheType,"--cache-type-v",$KvCacheType)
+        if ($KvCacheType -ne "f16") { $argsList += @("--flash-attn","on") }
+        Write-Host ("KV cache quantization: K={0}, V={0}{1}." -f $KvCacheType,$(if ($KvCacheType -ne "f16") { " with Flash Attention" } else { "" })) -ForegroundColor Green
+    } else {
+        Write-Warning "Quantized V cache requires Flash Attention, which this build does not advertise. Keeping the default F16 KV cache."
+    }
 } else {
     Write-Warning "This llama.cpp build does not advertise both KV cache type flags; keeping its default cache precision."
 }
@@ -494,7 +499,7 @@ if ($SpecType -ne "none") {
         }
     }
     if ($SpecType -eq "draft-dflash2" -or $SpecType -eq "draft-dflash") {
-        if ($supportsFlashAttention) { $argsList += @("--flash-attn","on") }
+        if ($supportsFlashAttention -and -not ($argsList -contains "--flash-attn")) { $argsList += @("--flash-attn","on") }
         if ($supportsJinja) { $argsList += "--jinja" }
     }
     Write-Host ("Speculative decoding: {0} (max draft tokens: {1})" -f $SpecType,$SpecDraftNMax) -ForegroundColor Cyan
