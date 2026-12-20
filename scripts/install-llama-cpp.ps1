@@ -1,7 +1,7 @@
 # Installs the Unsloth llama.cpp fork's Windows Vulkan prebuilt into a private per-user cache.
 # Uses pinned official Unsloth Windows x64 assets with GitHub-published SHA-256 digests.
 [CmdletBinding()]
-param([ValidateSet("auto","vulkan","cpu")][string]$Backend = "auto")
+param([ValidateSet("auto","vulkan","cpu","upstream-vulkan")][string]$Backend = "auto")
 $ErrorActionPreference = "Stop"
 
 $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\unsloth"
@@ -9,7 +9,16 @@ New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
 
 # Pin official Unsloth Windows x64 assets and their GitHub-published SHA-256 digests.
 $tag = "b13171-mix-ed41b12"
-if ($Backend -eq "cpu") {
+$runtimeFamily = "unsloth"
+if ($Backend -eq "upstream-vulkan") {
+    $tag = "b13526"
+    $runtimeFamily = "upstream"
+    $assetName = "llama-b13526-bin-win-vulkan-x64.zip"
+    $chosenHash = "c33bd0cfc352f926aed876feee6648c48e95ca96c06e4bf4a2d8024ff1ceeb61"
+    $downloadUrl = "https://github.com/ggml-org/llama.cpp/releases/download/$tag/$assetName"
+    $chosenAsset = [PSCustomObject]@{ name=$assetName; browser_download_url=$downloadUrl; size=31107162 }
+    $selectedBackend = "vulkan"
+} elseif ($Backend -eq "cpu") {
     $assetName = "app-b13171-mix-ed41b12-windows-x64-cpu.zip"
     $chosenHash = "bd0c06fc55948147d298a35ae8fd7d50952cdf277598e5345632c91fc9bfe6f7"
 } else {
@@ -22,8 +31,10 @@ $chosenAsset = [PSCustomObject]@{
     browser_download_url = $downloadUrl
     size = if ($Backend -eq "cpu") { 20464202 } else { 27358908 }
 }
-$selectedBackend = if ($Backend -eq "cpu") { "cpu" } else { "vulkan" }
-$installDir = Join-Path (Join-Path $runtimeRoot $tag) $selectedBackend
+if ($Backend -ne "upstream-vulkan") {
+    $selectedBackend = if ($Backend -eq "cpu") { "cpu" } else { "vulkan" }
+}
+$installDir = Join-Path (Join-Path (Join-Path $runtimeRoot $runtimeFamily) $tag) $selectedBackend
 $existing = Get-ChildItem -LiteralPath $installDir -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($existing) {
     Write-Host "Using cached Unsloth llama.cpp $tag" -ForegroundColor Green
