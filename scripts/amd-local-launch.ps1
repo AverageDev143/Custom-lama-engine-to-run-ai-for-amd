@@ -176,11 +176,22 @@ New-Item -ItemType Directory -Force -Path $stateRoot | Out-Null
 $deviceLog = Join-Path $stateRoot "device-enumeration.log"
 Write-Host ""
 Write-Host "llama.cpp devices:"
-$versionOutput = (& $ServerPath --version 2>&1 | Out-String)
-$versionExit = $LASTEXITCODE
-$deviceOutput = & $ServerPath --list-devices 2>&1
-$deviceExit = $LASTEXITCODE
-$deviceText = $deviceOutput | Out-String
+# Windows PowerShell 5.1 can turn native stderr lines into NativeCommandError
+# records. With ErrorActionPreference=Stop this aborts even when the executable
+# successfully prints its version. Temporarily use Continue while capturing
+# both streams, then restore the launcher's strict error handling.
+$previousErrorActionPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = "Continue"
+    $versionOutput = (& $ServerPath --version 2>&1 | ForEach-Object { "$_" }) -join [Environment]::NewLine
+    $versionExit = $LASTEXITCODE
+    $deviceOutput = @(& $ServerPath --list-devices 2>&1 | ForEach-Object { "$_" })
+    $deviceExit = $LASTEXITCODE
+    $deviceText = $deviceOutput -join [Environment]::NewLine
+}
+finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+}
 @(
     "Server executable: $ServerPath"
     "Version command exit: $versionExit"
