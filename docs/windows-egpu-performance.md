@@ -33,9 +33,9 @@ The default launcher uses the pinned Unsloth runtime. To compare against the off
 On first use, the launcher downloads upstream `b13526` into a separate `%LOCALAPPDATA%\\AMDLocalAI\\llama.cpp\\upstream\\` folder and verifies the published SHA-256 before extraction. It then opens the usual model picker. This is a diagnostic build, not a guarantee of compatibility or a new default. If it fails, the default Unsloth runtime and `-CpuOnly` fallback remain available.
 
 
-### Inkling-2-Mini Vulkan micro-batch profile
+### Inkling-2-Mini Vulkan prefill profile
 
-The launcher automatically detects Inkling-2-Mini model filenames and uses batch 128 / micro-batch 28. This is intentional: llama.cpp issue #32910 documents a large compute-buffer allocation jump for the looped Inkling architecture at micro-batch 29 and above on Vulkan, including a report using the same ISTA-DASLab GSQ-RCO Q2_K_XL model family. Keep this conservative profile unless a later runtime contains the scheduler fix and is separately benchmarked. Other models retain batch 512 / micro-batch 256.
+The launcher detects Inkling-2-Mini and now uses batch 512 / micro-batch 512. The earlier batch 128 / micro-batch 28 workaround avoided the oversized looped-graph compute allocation reported in llama.cpp issue #32910, but sharply limited prompt throughput. Upstream scheduler fix #33256 was merged on December 9, 2026 and is included in the project's pinned upstream b13526 runtime (and later Unsloth b13171 runtime). The old ubatch=28 workaround is therefore removed. llama.cpp memory fitting remains enabled and still applies the configured 7 GiB GPU budget. If startup fails or Windows reports memory pressure, use the conservative fallback: \`-ExtraArgs @("--ubatch-size","256","--batch-size","256")\`.
 
 ## Automatic speculative selection
 
