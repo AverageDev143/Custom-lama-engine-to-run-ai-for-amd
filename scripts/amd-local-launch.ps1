@@ -590,7 +590,10 @@ if ($actualContext -and $actualContext -lt $Context) {
     throw "Context fit failed: this model/runtime/GPU combination could not provide at least $Context tokens."
 }
 if (-not $actualContext -and $GpuLayers -ne "0") {
-    Write-Warning "Could not verify the fitted context through /slots or server logs; running a compute smoke test before exposing chat."
+    if ($serverProcess -and -not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue }
+    if ($serverProcess) { Wait-Process -Id $serverProcess.Id -Timeout 15 -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+    throw "Could not verify the Vulkan context size. Refusing to start chat without confirming the required minimum of $Context tokens."
 }
 if ($actualContext) { $contextDisplay = "{0:N0}" -f $actualContext }
 elseif ($GpuLayers -eq "0") { $contextDisplay = "{0:N0} (requested)" -f $Context }
