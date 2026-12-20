@@ -46,7 +46,7 @@ The launcher prefers its private runtime and local build folders. It never searc
 .\run-ai.ps1 "D:\Models\model.gguf" -Context 4096 -GpuLayers auto
 ~~~
 
-Use -GpuLayers 0 for a CPU-only control run. The API binds to 127.0.0.1 by default, uses the local API key local-engine, and offers terminal chat in the same PowerShell window. Type /exit to leave chat while keeping the API server running; stop it with .\\scripts\\stop-ai.ps1. Configure Hermes and other OpenAI-compatible clients with .\\scripts\\setup-clients.ps1. See [OpenAI-compatible API and client setup](docs/openai-compatible-api.md).
+Use -GpuLayers 0 for a CPU-only control run. The API binds to 127.0.0.1 by default, uses the local API key local-engine, and offers terminal chat in the same PowerShell window. Type /exit to leave chat while keeping the API server running; stop it with .\scripts\stop-ai.ps1. Configure Hermes and other OpenAI-compatible clients with .\scripts\setup-clients.ps1. See [OpenAI-compatible API and client setup](docs/openai-compatible-api.md).
 
 ## Automatic speculative selection
 
