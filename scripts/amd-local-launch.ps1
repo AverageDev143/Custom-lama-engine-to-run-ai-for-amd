@@ -366,9 +366,12 @@ if ($GpuLayers -eq "0" -and $Context -gt $preflightResult.recommended_context) {
 $batchSize = 512
 $ubatchSize = 256
 if ([IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
-    $batchSize = 512
-    $ubatchSize = 128
-    Write-Host "Inkling-2-Mini profile: batch=512, ubatch=128 (safer Vulkan compute-buffer size)." -ForegroundColor Green
+    # This device still reports a graph-compute failure at n_batch=512 even
+    # with ubatch=128. Start with a smaller full batch as a conservative
+    # baseline; raise it only after a successful prompt-processing test.
+    $batchSize = 128
+    $ubatchSize = 64
+    Write-Host "Inkling-2-Mini profile: batch=128, ubatch=64 (conservative Vulkan compute profile)." -ForegroundColor Green
 }
 $argsList = @(
     "--model",(Resolve-Path $Model).Path,
