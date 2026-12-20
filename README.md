@@ -1,6 +1,6 @@
 # AMD Local AI Engine
 
-A Windows-first local inference runtime built on [llama.cpp](https://github.com/ggml-org/llama.cpp). This branch adds AMD Vulkan launch support, local GGUF discovery, conservative RAM preflight checks, and experimental benchmark-driven speculative decoding selection.
+A Windows-first local inference runtime built on the [Unsloth llama.cpp fork](https://github.com/unslothai/llama.cpp). This branch adds AMD Vulkan launch support, local GGUF discovery, conservative RAM preflight checks, and experimental benchmark-driven speculative decoding selection.
 
 > Experimental: this software reduces avoidable memory pressure but cannot guarantee protection from every GPU driver reset, hardware fault, or sudden allocation spike. Keep a known-good CPU path.
 
@@ -16,7 +16,7 @@ A Windows-first local inference runtime built on [llama.cpp](https://github.com/
 
 ## Windows 11 quick start
 
-Requirements: PowerShell 5.1+, Python 3, internet access for the first runtime install, and a compatible AMD Vulkan driver for GPU offload. The launcher checks recent official llama.cpp releases for the Windows x64 Vulkan asset (the stable release endpoint may not contain Windows binaries), downloads it into `%LOCALAPPDATA%\AMDLocalAI\llama.cpp\`, shared by future ZIP/source updates for the same Windows account, and falls back to the Windows x64 CPU archive if needed. Existing project-local runtimes are migrated into this cache when possible. When GitHub supplies an asset SHA-256 digest, the installer verifies it before extraction.
+Requirements: PowerShell 5.1+, Python 3, internet access for the first runtime install, and a compatible AMD Vulkan driver for GPU offload. The launcher checks the Unsloth fork's published release manifest for a Windows x64 Vulkan prebuilt, downloads it into `%LOCALAPPDATA%\AMDLocalAI\llama.cpp\unsloth\`, and verifies the archive against the fork's published SHA-256 manifest before extraction. CPU is used only when explicitly requested or when the selected stable release has no Vulkan artifact. When Smart App Control is enforcing, the installer checks Authenticode status of the runtime EXE/DLL files and stops with a diagnostic if Windows does not report them as valid; it never changes Windows security settings.
 
 Build from a Visual Studio 2022 Developer PowerShell with CMake and Vulkan SDK:
 
