@@ -34,7 +34,7 @@ Launch with the short entry point (it discovers local GGUF models and prompts yo
 .\run-ai.ps1
 ~~~
 
-For Vulkan, the launcher leaves context size and GPU layer placement unset so llama.cpp `--fit` can select the largest context and offload layout that fit the device memory. It sets a 1,024-token minimum context and computes a `--fit-target` reserve to keep reported GPU allocations within a 7,168 MiB (7 GiB) budget. If Vulkan heap telemetry cannot be parsed, GPU offload is disabled rather than claiming the cap is enforced. CPU-only mode retains the conservative RAM-based context cap. `-Context` controls the CPU-mode context; `-MaxGpuUsageMiB` lowers the GPU budget when desired.
+For Vulkan, the launcher leaves context size and GPU layer placement unset so llama.cpp `--fit` can select the largest context and offload layout that fit the device memory. The default `unsloth` runtime remains pinned; use `-RuntimeChannel upstream` to install and test a separate official upstream llama.cpp Windows Vulkan build without replacing the existing runtime: ` .\\run-ai.ps1 -RuntimeChannel upstream`. This diagnostic channel currently pins upstream `b13526` and verifies its release SHA-256 before extraction. It sets a 1,024-token minimum context and computes a `--fit-target` reserve to keep reported GPU allocations within a 7,168 MiB (7 GiB) budget. If Vulkan heap telemetry cannot be parsed, GPU offload is disabled rather than claiming the cap is enforced. CPU-only mode retains the conservative RAM-based context cap. `-Context` controls the CPU-mode context; `-MaxGpuUsageMiB` lowers the GPU budget when desired.
 
 Or select a model explicitly:
 
@@ -48,7 +48,7 @@ The launcher prefers its private runtime and local build folders. It never searc
 .\run-ai.ps1 "D:\Models\model.gguf" -Context 4096 -GpuLayers auto
 ~~~
 
-Use -GpuLayers 0 for a CPU-only control run. The API binds to 127.0.0.1 by default, uses the local API key local-engine, and offers terminal chat in the same PowerShell window. Type /exit to leave chat while keeping the API server running; stop it with .\scripts\stop-ai.ps1. Configure Hermes and other OpenAI-compatible clients with .\scripts\setup-clients.ps1. See [OpenAI-compatible API and client setup](docs/openai-compatible-api.md).
+Use `-GpuLayers 0` or `-CpuOnly` for a CPU-only control run. The API binds to 127.0.0.1 by default, uses the local API key local-engine, and offers terminal chat in the same PowerShell window. Type /exit to leave chat while keeping the API server running; stop it with .\scripts\stop-ai.ps1. Configure Hermes and other OpenAI-compatible clients with .\scripts\setup-clients.ps1. See [OpenAI-compatible API and client setup](docs/openai-compatible-api.md).
 
 ## Automatic speculative selection
 
