@@ -3,7 +3,7 @@ param(
     [Parameter(Position=0)][string]$Model,
     [string]$ServerPath,
     [ValidateSet("unsloth","upstream")][string]$RuntimeChannel = "unsloth",
-    [int]$Context = 65536,
+    [ValidateRange(40960,262144)][int]$Context = 40960,
     [int]$Parallel = 1,
     [int]$Port = 9931,
     [string]$ApiKey = "local-engine",
@@ -391,7 +391,9 @@ if ($GpuLayers -eq "0") {
     # the maximum context and layer placement that fit below the VRAM margin.
     # An explicit --ctx-size or --n-gpu-layers pins that value and blocks fitting.
     if ($GpuLayers -ne "auto") { $argsList += @("--n-gpu-layers",$GpuLayers) }
-    $argsList += @("--fit-ctx","1024")
+    # Keep the automatic fitter from silently collapsing the usable context.
+    # The requested value is a hard minimum; fail startup if it cannot fit.
+    $argsList += @("--fit-ctx","$Context")
 }
 if (-not $NoMetrics) { $argsList += "--metrics" }
 
@@ -479,7 +481,7 @@ if ($portOccupied) {
     if ($GpuLayers -eq "0") {
         Write-Host ("Starting CPU server with context {0:N0}." -f $Context) -ForegroundColor Cyan
     } else {
-        Write-Host "Starting Vulkan server with automatic maximum-fitting context (minimum 1,024 tokens)." -ForegroundColor Cyan
+        Write-Host "Starting Vulkan server with automatic fitting; minimum context target: $Context tokens." -ForegroundColor Cyan
     }
     $serverProcess = Start-Process -FilePath $ServerPath -ArgumentList ($quotedArgs -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
     # Fail closed: do not leave a detached server running if Windows cannot
@@ -577,9 +579,39 @@ if (-not $actualContext) {
         }
     }
 }
+if ($actualContext -and $actualContext -lt $Context) {
+    Write-Host ("Fitted context {0:N0} is below the required minimum {1:N0}; stopping instead of launching an undersized engine." -f $actualContext,$Context) -ForegroundColor Red
+    if ($serverProcess -and -not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+    if (Test-Path $stderrLog) { Get-Content $stderrLog -Tail 50 }
+    throw "Context fit failed: this model/runtime/GPU combination could not provide at least $Context tokens."
+}
+if (-not $actualContext -and $GpuLayers -ne "0") {
+    Write-Warning "Could not verify the fitted context through /slots or server logs; running a compute smoke test before exposing chat."
+}
 if ($actualContext) { $contextDisplay = "{0:N0}" -f $actualContext }
 elseif ($GpuLayers -eq "0") { $contextDisplay = "{0:N0} (requested)" -f $Context }
-else { $contextDisplay = "not reported by this build" }
+else { $contextDisplay = "unverified" }
+
+# /health only proves that HTTP is listening. Send a one-token completion so
+# Vulkan device-loss during model initialization is caught before chat is offered.
+$smokeBody = @{
+    model = $modelId
+    messages = @(@{ role="user"; content="hi" })
+    max_tokens = 1
+    temperature = 0
+    stream = $false
+} | ConvertTo-Json -Depth 10
+try {
+    $null = Invoke-RestMethod -Uri "$baseUrl/v1/chat/completions" -Method Post -Headers @{ Authorization="Bearer $ApiKey" } -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($smokeBody)) -TimeoutSec 120 -ErrorAction Stop
+} catch {
+    if ($serverProcess -and -not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+    Write-Host "Inference smoke test failed; server stopped. Recent diagnostics:" -ForegroundColor Red
+    if (Test-Path $stderrLog) { Get-Content $stderrLog -Tail 70 }
+    if (Test-Path $stdoutLog) { Get-Content $stdoutLog -Tail 30 }
+    throw "GPU/server started its HTTP endpoint but failed an actual inference request. $($_.Exception.Message)"
+}
 $messages = New-Object 'System.Collections.Generic.List[object]'
 $messages.Add(@{ role="system"; content="You are a helpful assistant." })
 Write-Host ""
