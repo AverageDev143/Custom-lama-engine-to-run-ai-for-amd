@@ -447,7 +447,9 @@ try {
     }
 }
 if ($NoTerminalChat) {
-    Write-Host "API is running in the background. Stop it with .\scripts\stop-ai.ps1"
+    Write-Host "API is running while this terminal remains open. Closing this terminal or pressing Ctrl+C stops the server."
+    while (-not $serverProcess.HasExited) { Start-Sleep -Seconds 1 }
+    Write-Warning "llama-server exited."
     $global:LASTEXITCODE = 0
     return
 }
