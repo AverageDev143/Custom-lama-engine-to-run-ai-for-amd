@@ -38,8 +38,7 @@ if($modelMiB -gt $ramForModel+$gpuBudget){
 Write-Host ("Memory estimate: model={0} MiB, free RAM={1} MiB, RAM reserve={2} MiB, Vulkan free={3} MiB, GPU budget={4} MiB." -f $modelMiB,$ram,$RamReserveMiB,$freeVram,$gpuBudget) -ForegroundColor Cyan
 Write-Host ("Estimated starting context: {0:N0}; testing upward only after a successful load+inference." -f $estimatedContext)
 $fa=$help -match '(?m)--flash-attn';$kvk=$help -match '(?m)--cache-type-k';$kvv=$help -match '(?m)--cache-type-v'
-$contexts=@($estimatedContext, [math]::Min(131072,$estimatedContext*2), [math]::Min(131072,$estimatedContext*4), 40960,32768,24576,16384,8192,4096)|ForEach-Object{[int]$_}|Where-Object{$_ -ge 4096}|Select-Object -Unique
-$contexts=@($contexts|Sort-Object -Descending)
+$contexts=@($estimatedContext,4096,8192,12288,16384,24576,32768,40960,49152,65536,81920,98304,131072)|ForEach-Object{[int]$_}|Where-Object{$_ -ge 4096}|Select-Object -Unique
 $layers=@(1,2,4,8,12,16,24,32,48,64,99)
 $best=$null;$trial=0;$gpuFault=$false
 function Stop-Server($p){if($p -and !$p.HasExited){Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue;try{$p.WaitForExit()}catch{}}}
@@ -60,7 +59,10 @@ foreach($ctx in $contexts){
    if(!$ready){throw "Server failed to become healthy."}
    $body=@{model=$Model;messages=@(@{role="user";content="Reply with the word ready."});max_tokens=8;temperature=0;stream=$false}|ConvertTo-Json -Depth 8
    $null=Invoke-RestMethod -Uri "http://127.0.0.1:$Port/v1/chat/completions" -Method Post -Headers @{Authorization="Bearer $ApiKey"} -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 120
-   $profile=[pscustomobject]@{version=1;model=$Model;model_bytes=(Get-Item $Model).Length;runtime_version=((& $ServerPath --version 2>&1|Out-String).Trim());gpu_heap_mib=$heap;gpu_budget_mib=$gpuBudget;context=$ctx;gpu_layers=$layer;batch=64;ubatch=32;flash_attention=$true;kv_cache="f16";created=(Get-Date).ToString("o")}
+   $runtimeVersion="unknown"
+   $oldEap=$ErrorActionPreference
+   try{$ErrorActionPreference="Continue";$versionLines=@(& $ServerPath --version 2>&1);if($versionLines.Count){$runtimeVersion=($versionLines -join " ").Trim()}}catch{}finally{$ErrorActionPreference=$oldEap}
+   $profile=[pscustomobject]@{version=1;model=$Model;model_bytes=(Get-Item $Model).Length;runtime_version=$runtimeVersion;gpu_heap_mib=$heap;gpu_budget_mib=$gpuBudget;context=$ctx;gpu_layers=$layer;batch=64;ubatch=32;flash_attention=$true;kv_cache="f16";created=(Get-Date).ToString("o")}
    $best=$profile
    Write-Host "PASS: real inference succeeded." -ForegroundColor Green
    # First maximize context. Once this context works, test more layers at the same context.
@@ -94,8 +96,8 @@ foreach($layer in $layers){
  }catch{
   $logText="";foreach($f in @($out,$err)){if(Test-Path $f){$logText+=(Get-Content $f -Raw -ErrorAction SilentlyContinue)}}
   if($logText -match '(?i)device lost|device fault|VK_ERROR_DEVICE_LOST|ErrorDeviceLost'){$gpuFault=$true;Write-Warning "Vulkan device lost at $layer layers; retaining last known-good profile."}
-  else{Write-Host "Layer count $layer rejected; trying the next lower candidate." -ForegroundColor DarkYellow}
-  if($gpuFault){break}
+  else{Write-Host "Layer count $layer rejected; retaining last known-good profile." -ForegroundColor DarkYellow}
+  break
  }finally{Stop-Server $p;Start-Sleep -Seconds 2}
 }
 $best|Add-Member -NotePropertyName gpu_fault_seen -NotePropertyValue $gpuFault -Force
