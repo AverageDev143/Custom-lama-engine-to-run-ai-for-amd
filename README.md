@@ -106,3 +106,38 @@ The official source pin and installer logic are repository changes. A successful
 ## License
 
 This project retains its own license and the applicable upstream llama.cpp licensing and notices. See LICENSE and upstream third-party notices.
+
+
+## SQLite context memory (experimental)
+
+The optional SQLite context proxy archives full chat history locally and
+retrieves relevant older turns into a bounded live prompt. This can reduce KV
+cache use so llama.cpp's Vulkan memory fitter may have room for more GPU layers.
+It does not enlarge the model's native context window, and retrieved text still
+uses prompt tokens.
+
+For a 4K live-context test, run llama-server on port 9932, then start the proxy
+in a second PowerShell terminal:
+
+    .\scripts\start-context-memory.ps1 -Port 9931 -UpstreamPort 9932 -PromptBudget 3000
+
+Point OpenAI-compatible clients at http://127.0.0.1:9931/v1. The SQLite archive
+defaults to %LOCALAPPDATA%\AMDLocalAI\memory\context.db. Send a stable
+X-Conversation-ID header to keep separate conversations isolated. Stop the
+proxy with:
+
+    .\scripts\start-context-memory.ps1 -Stop
+
+See docs/sqlite-context-memory.md for architecture, memory pinning, database
+inspection, and current limitations. This feature is experimental and does not
+change the production runtime or saved model profile.
+
+
+### Vulkan profiling switches
+
+The launcher now accepts -VulkanPerfLogger and -VulkanMemoryLogger. For a
+diagnostic run, use -VulkanPerfLogger -VulkanPerfFrequency 16; operation-level
+timings are written to the server stderr log. This helps identify whether
+MUL_MAT_ID expert matmuls, attention, quantized dense matmuls, or dispatch/fusion
+overhead dominate before changing Vulkan kernels. Profiling is opt-in because
+it adds logging overhead.

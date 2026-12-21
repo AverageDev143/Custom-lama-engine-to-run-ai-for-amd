@@ -22,6 +22,9 @@ param(
     [switch]$NoFlashAttention,
     [switch]$NoLazyLoading,
     [switch]$NoMetrics,
+    [switch]$VulkanPerfLogger,
+    [switch]$VulkanMemoryLogger,
+    [ValidateRange(1,4096)][int]$VulkanPerfFrequency = 16,
     [switch]$CpuOnly,
     [Parameter(ValueFromRemainingArguments=$true)][string[]]$ExtraArgs
 )
@@ -669,7 +672,28 @@ if ($portOccupied) {
     } else {
         Write-Host "Starting Vulkan server with automatic fitting; minimum context target: $Context tokens." -ForegroundColor Cyan
     }
-    $serverProcess = Start-Process -FilePath $ServerPath -ArgumentList ($quotedArgs -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+    # Optional Vulkan kernel/memory instrumentation is inherited by the child
+    # server only; restore this PowerShell process environment immediately.
+    $oldPerfLogger = [Environment]::GetEnvironmentVariable("GGML_VK_PERF_LOGGER","Process")
+    $oldPerfFrequency = [Environment]::GetEnvironmentVariable("GGML_VK_PERF_LOGGER_FREQUENCY","Process")
+    $oldMemoryLogger = [Environment]::GetEnvironmentVariable("GGML_VK_MEMORY_LOGGER","Process")
+    try {
+        if ($VulkanPerfLogger) {
+            $env:GGML_VK_PERF_LOGGER = "1"
+            $env:GGML_VK_PERF_LOGGER_FREQUENCY = [string]$VulkanPerfFrequency
+            Write-Host "Vulkan kernel profiler enabled (frequency=$VulkanPerfFrequency)." -ForegroundColor Cyan
+        }
+        if ($VulkanMemoryLogger) {
+            $env:GGML_VK_MEMORY_LOGGER = "1"
+            Write-Host "Vulkan memory logger enabled." -ForegroundColor Cyan
+        }
+        $serverProcess = Start-Process -FilePath $ServerPath -ArgumentList ($quotedArgs -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+    }
+    finally {
+        if ($null -eq $oldPerfLogger) { Remove-Item Env:GGML_VK_PERF_LOGGER -ErrorAction SilentlyContinue } else { $env:GGML_VK_PERF_LOGGER = $oldPerfLogger }
+        if ($null -eq $oldPerfFrequency) { Remove-Item Env:GGML_VK_PERF_LOGGER_FREQUENCY -ErrorAction SilentlyContinue } else { $env:GGML_VK_PERF_LOGGER_FREQUENCY = $oldPerfFrequency }
+        if ($null -eq $oldMemoryLogger) { Remove-Item Env:GGML_VK_MEMORY_LOGGER -ErrorAction SilentlyContinue } else { $env:GGML_VK_MEMORY_LOGGER = $oldMemoryLogger }
+    }
     # Fail closed: do not leave a detached server running if Windows cannot
     # attach it to the terminal-lifetime job.
     $terminalJob = [AmdLocalAi.JobLifetime]::CreateKillOnCloseJob()
