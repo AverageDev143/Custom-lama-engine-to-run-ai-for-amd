@@ -40,7 +40,7 @@ Write-Host ("Estimated starting context: {0:N0}; testing upward only after a suc
 $fa=$help -match '(?m)--flash-attn';$kvk=$help -match '(?m)--cache-type-k';$kvv=$help -match '(?m)--cache-type-v'
 $contexts=@($estimatedContext, [math]::Min(131072,$estimatedContext*2), [math]::Min(131072,$estimatedContext*4), 40960,32768,24576,16384,8192,4096)|ForEach-Object{[int]$_}|Where-Object{$_ -ge 4096}|Select-Object -Unique
 $contexts=@($contexts|Sort-Object -Descending)
-$layers=@(99,64,48,32,24,16,12,8,4,2,1)
+$layers=@(1,2,4,8,12,16,24,32,48,64,99)
 $best=$null;$trial=0;$gpuFault=$false
 function Stop-Server($p){if($p -and !$p.HasExited){Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue;try{$p.WaitForExit()}catch{}}}
 foreach($ctx in $contexts){
@@ -78,7 +78,7 @@ if(!$best){throw "No safe configuration passed real inference. Logs: $logDir"}
 # With a known-good context, climb GPU layer count while holding all other variables fixed.
 $bestCtx=$best.context
 foreach($layer in $layers){
- if($layer -eq $best.gpu_layers){continue}
+ if($layer -le $best.gpu_layers){continue}
  $ramNow=Get-FreeRamMiB;if($ramNow -lt $RamReserveMiB){break}
  $tag="maxgpu-c$bestCtx-g$layer";$out=Join-Path $logDir "$tag.out.log";$err=Join-Path $logDir "$tag.err.log";$p=$null
  try{
