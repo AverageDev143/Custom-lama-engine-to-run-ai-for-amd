@@ -10,8 +10,8 @@ The project keeps its PowerShell launcher, Python model discovery and RAM prefli
 
 - Runtime: official upstream llama.cpp **v1.2.0**, pinned to commit `7b923e60af99239b876f33c192b736623ab573cf`.
 - Backend: Vulkan only. The installer refuses to silently substitute a CPU build or a different runtime.
-- The v1.2.0 GitHub release does not publish a Windows Vulkan binary, so the installer builds the exact official tag from source.
-- The installer verifies the checked-out commit and checks that the resulting server enumerates Vulkan before installing.
+- The upstream release pipeline publishes a Windows x64 Vulkan archive for build tag `b13368`, whose signed Git tag resolves to the exact pinned v1.2.0 commit above.
+- The installer downloads that upstream archive directly, verifies its SHA-256 checksum, checks that the server enumerates Vulkan, and installs it privately. No compiler, CMake, Ninja, Git, or Vulkan SDK installation is needed.
 - Runtime location: `%LOCALAPPDATA%\AMDLocalAI\llama.cpp\upstream\v1.2.0\vulkan\`.
 - The previous Unsloth runtime may remain in the user's cache, but the launcher no longer selects or installs it.
 - Inkling GGUFs using the Unsloth-specific looped-layer layout are not compatible with stock upstream. The launcher blocks these files before GPU initialization. Use a mainline-compatible GGUF; the existing Unsloth-specific Inkling DFlash2 workflow is not supported by this runtime.
@@ -20,13 +20,10 @@ The project keeps its PowerShell launcher, Python model discovery and RAM prefli
 
 - Windows 11 and PowerShell 5.1 or newer.
 - Python 3.
-- Git and CMake.
-- Visual Studio 2022 or newer with Desktop development with C++ / x64 MSVC tools.
-- Ninja (or the Ninja component installed with Visual Studio CMake tools).
-- LunarG Vulkan SDK with `VULKAN_SDK` set.
 - An AMD Vulkan driver compatible with the GPU.
+- Internet access on first launch.
 
-The first launch builds the pinned official runtime. This can take several minutes and requires an internet connection and the listed build tools. It does not modify LM Studio or Hugging Face model files.
+The first launch downloads the pinned official upstream Vulkan binary, verifies its checksum, and installs it into the private AMDLocalAI directory. It does not install system-wide build tools or modify LM Studio or Hugging Face model files.
 
 ## Launch
 
