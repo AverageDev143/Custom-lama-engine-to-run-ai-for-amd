@@ -976,6 +976,12 @@ while ($true) {
         }
         if ($promptTokens -eq 0 -and $timings.prompt_n) { $promptTokens = [int]$timings.prompt_n }
         if ($generatedTokens -eq 0 -and $timings.predicted_n) { $generatedTokens = [int]$timings.predicted_n }
+        $prefillSeconds = $null
+        $generationSeconds = $null
+        if ($timings -and $timings.prompt_ms -gt 0) { $prefillSeconds = [double]$timings.prompt_ms / 1000.0 }
+        elseif ($promptTps -gt 0 -and $promptTokens -gt 0) { $prefillSeconds = $promptTokens / $promptTps }
+        if ($timings -and $timings.predicted_ms -gt 0) { $generationSeconds = [double]$timings.predicted_ms / 1000.0 }
+        elseif ($generationTps -gt 0 -and $generatedTokens -gt 0) { $generationSeconds = $generatedTokens / $generationTps }
         $stats = @()
         if ($null -ne $promptTps) { $stats += ("Prompt processing (prefill): {0:N1} tok/s" -f $promptTps) }
         else { $stats += "Prompt processing: n/a" }
@@ -992,7 +998,8 @@ while ($true) {
         Write-Host "    Decode " -NoNewline -ForegroundColor DarkGray
         if ($null -ne $generationTps) { Write-Host ("{0:N1} tok/s" -f $generationTps) -ForegroundColor Green }
         else { Write-Host "n/a" -ForegroundColor DarkGray }
-        Write-Host ("  {0} prompt | {1} generated | {2:N1}s" -f $promptTokens,$generatedTokens,$watch.Elapsed.TotalSeconds) -ForegroundColor DarkGray
+        Write-Host ("  {0} prompt | {1} generated | {2:N1}s total" -f $promptTokens,$generatedTokens,$watch.Elapsed.TotalSeconds) -ForegroundColor DarkGray
+        Write-Host ("  Prefill time: {0} | Generation time: {1}" -f $(if($null -ne $prefillSeconds){"{0:N2}s" -f $prefillSeconds}else{"n/a"}),$(if($null -ne $generationSeconds){"{0:N2}s" -f $generationSeconds}else{"n/a"})) -ForegroundColor DarkGray
         $messages.Add(@{ role="assistant"; content=$answer })
     } catch {
         Write-Warning "Chat request failed: $_"
