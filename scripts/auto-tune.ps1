@@ -12,6 +12,12 @@ $ErrorActionPreference="Stop"
 $Model=(Resolve-Path -LiteralPath $Model).Path
 $ServerPath=(Resolve-Path -LiteralPath $ServerPath).Path
 $state=Join-Path $env:LOCALAPPDATA "AMDLocalAI"
+if ([string]::IsNullOrWhiteSpace($OutputProfile)) {
+ $leaf=[IO.Path]::GetFileNameWithoutExtension($Model) -replace '[^a-zA-Z0-9._-]','_'
+ $hashBytes=[Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($Model.ToLowerInvariant()))
+ $hash=([BitConverter]::ToString($hashBytes)).Replace('-','').Substring(0,16).ToLowerInvariant()
+ $OutputProfile=Join-Path (Join-Path $state "profiles") ("{0}-{1}.json" -f $leaf,$hash)
+}
 $logDir=Join-Path $state ("autotune-"+(Get-Date -Format "yyyyMMdd-HHmmss"))
 New-Item -ItemType Directory -Force -Path $logDir,(Split-Path $OutputProfile -Parent)|Out-Null
 function Get-FreeRamMiB { [int]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1KB) }
