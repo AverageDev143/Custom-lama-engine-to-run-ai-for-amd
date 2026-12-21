@@ -61,10 +61,10 @@ function Measure-Once($port,$key,$prompt){
  if($r.timings.prompt_per_second){$pt=[double]$r.timings.prompt_per_second}elseif($r.timings.prompt_ms -gt 0 -and $r.timings.prompt_n -gt 0){$pt=1000.0*[double]$r.timings.prompt_n/[double]$r.timings.prompt_ms}
  if($r.timings.predicted_per_second){$dt=[double]$r.timings.predicted_per_second}elseif($r.timings.predicted_ms -gt 0 -and $r.timings.predicted_n -gt 0){$dt=1000.0*[double]$r.timings.predicted_n/[double]$r.timings.predicted_ms}
  if($pt -le 0 -or $dt -le 0){throw "No valid prompt/decode timing returned."}
- return [pscustomobject]@{prefill=$pt;decode=$dt}
+ return [pscustomobject]@{prefill=$pt;decode=$dt;prefill_ms=[double]$r.timings.prompt_ms;decode_ms=[double]$r.timings.predicted_ms}
 }
 $prompt=("Explain the design of a reliable local inference engine, including memory allocation, speculative decoding, scheduling, and performance measurement. " * 12)
-Write-Host "Safe benchmark: context floor $Context, GPU budget $MaxGpuUsageMiB MiB, starting batch 128/64." -ForegroundColor Cyan
+Write-Host "Safe benchmark: context $Context, GPU budget $MaxGpuUsageMiB MiB; starting from batch 64/32, then testing 128/64 if stable." -ForegroundColor Cyan
 if ($targetIsInkling) { Write-Host "Inkling compatibility: testing native DSpark and compatible DFlash candidates; conventional draft-mtp is not assumed compatible with this GGUF." } else { Write-Host "Testing available compatible speculative decoding candidates, including MTP where the runtime/model exposes it." }
 try{
  foreach($c in $candidates){
@@ -94,8 +94,9 @@ try{
     $null=Measure-Once $Port $ApiKey $prompt
     $m1=Measure-Once $Port $ApiKey $prompt;$m2=Measure-Once $Port $ApiKey $prompt
     $prefill=[math]::Round(($m1.prefill+$m2.prefill)/2,3);$decode=[math]::Round(($m1.decode+$m2.decode)/2,3)
-    [void]$results.Add([pscustomobject]@{name=$c.name;type=$c.type;draft_model=$c.draft_model;n_max=$c.n_max;batch=$b.batch;ubatch=$b.ubatch;prefill_tps=$prefill;decode_tps=$decode;score=[math]::Sqrt($prefill*$decode)})
-    Write-Host ("  prefill {0:N2} tok/s | decode {1:N2} tok/s" -f $prefill,$decode) -ForegroundColor Green
+    $prefillMs=[math]::Round(($m1.prefill_ms+$m2.prefill_ms)/2,1);$decodeMs=[math]::Round(($m1.decode_ms+$m2.decode_ms)/2,1)
+    [void]$results.Add([pscustomobject]@{name=$c.name;type=$c.type;draft_model=$c.draft_model;n_max=$c.n_max;batch=$b.batch;ubatch=$b.ubatch;prefill_tps=$prefill;decode_tps=$decode;prefill_ms=$prefillMs;decode_ms=$decodeMs;score=[math]::Sqrt($prefill*$decode)})
+    Write-Host ("  prefill {0:N2} tok/s ({1:N0} ms) | generation {2:N2} tok/s ({3:N0} ms)" -f $prefill,$prefillMs,$decode,$decodeMs) -ForegroundColor Green
    }catch{
     $logText="";foreach($lp in @($log,$err)){if(Test-Path $lp){$logText+=(Get-Content $lp -Raw -ErrorAction SilentlyContinue)}}
     if($logText -match '(?i)device lost|device fault|VK_ERROR_DEVICE_LOST|ErrorDeviceLost'){$gpuFault=$true;Write-Warning "GPU fault detected; stopping the remaining benchmark to avoid further stress."}
@@ -106,11 +107,11 @@ try{
  }
  if($results.Count -eq 0){throw "No candidate completed a valid inference test. Logs: $logRoot"}
  $best=$results|Sort-Object -Property @{Expression="score";Descending=$true},@{Expression="decode_tps";Descending=$true}|Select-Object -First 1
- $profile=[pscustomobject]@{version=1;model=$Model;context=$Context;name=$best.name;type=$best.type;draft_model=$best.draft_model;n_max=$best.n_max;batch=$best.batch;ubatch=$best.ubatch;prefill_tps=$best.prefill_tps;decode_tps=$best.decode_tps;gpu_fault_seen=$gpuFault;log_directory=$logRoot;results=@($results)}
+ $profile=[pscustomobject]@{version=1;model=$Model;context=$Context;name=$best.name;type=$best.type;draft_model=$best.draft_model;n_max=$best.n_max;batch=$best.batch;ubatch=$best.ubatch;prefill_tps=$best.prefill_tps;decode_tps=$best.decode_tps;prefill_ms=$best.prefill_ms;decode_ms=$best.decode_ms;gpu_fault_seen=$gpuFault;log_directory=$logRoot;results=@($results)}
  $profile|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $OutputProfile -Encoding UTF8
  Write-Host "";Write-Host "Results, sorted by balanced prefill/decode score:" -ForegroundColor Cyan
- $results|Sort-Object score -Descending|Format-Table name,batch,ubatch,prefill_tps,decode_tps,score -AutoSize
- Write-Host ("Selected {0}: batch={1}/{2}, prefill={3:N2}, decode={4:N2} tok/s" -f $best.name,$best.batch,$best.ubatch,$best.prefill_tps,$best.decode_tps) -ForegroundColor Green
+ $results|Sort-Object score -Descending|Format-Table name,batch,ubatch,prefill_tps,prefill_ms,decode_tps,decode_ms,score -AutoSize
+ Write-Host ("Selected {0}: batch={1}/{2}, prefill={3:N2} tok/s ({4:N0} ms), generation={5:N2} tok/s ({6:N0} ms)" -f $best.name,$best.batch,$best.ubatch,$best.prefill_tps,$best.prefill_ms,$best.decode_tps,$best.decode_ms) -ForegroundColor Green
  Write-Host "Logs: $logRoot"
  return
 }catch{Write-Error $_;throw}
