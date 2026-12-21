@@ -6,7 +6,7 @@ param(
  [Parameter(Mandatory=$true)][string]$ServerPath,
  [int]$Port=9941,[string]$ApiKey="local-engine",
  [int]$MaxGpuUsageMiB=7168,[int]$RamReserveMiB=2560,
- [string]$OutputProfile=(Join-Path $env:LOCALAPPDATA "AMDLocalAI\profiles\auto-tune.json")
+ [string]$OutputProfile=""
 )
 $ErrorActionPreference="Stop"
 $Model=(Resolve-Path -LiteralPath $Model).Path
