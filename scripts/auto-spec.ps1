@@ -51,7 +51,7 @@ foreach($d in $drafts){
 }
 # Inkling-2-Mini's native drafter is DSpark, not a conventional MTP head.
 # Do not trial draft-mtp merely because the server advertises that CLI mode.
-$batches=@([pscustomobject]@{batch=128;ubatch=64}) # 160/80 already triggered Vulkan device loss on this WX 8200 setup.
+$batches=@([pscustomobject]@{batch=64;ubatch=32},[pscustomobject]@{batch=128;ubatch=64}) # Start from the known-good 64/32 profile, then test 128/64; stop immediately on a Vulkan device fault.
 $results=New-Object System.Collections.ArrayList;$gpuFault=$false
 function Stop-Trial($p){if($p -and -not $p.HasExited){try{Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue;$p.WaitForExit()}catch{}}}
 function Measure-Once($port,$key,$prompt){
@@ -65,7 +65,7 @@ function Measure-Once($port,$key,$prompt){
 }
 $prompt=("Explain the design of a reliable local inference engine, including memory allocation, speculative decoding, scheduling, and performance measurement. " * 12)
 Write-Host "Safe benchmark: context floor $Context, GPU budget $MaxGpuUsageMiB MiB, starting batch 128/64." -ForegroundColor Cyan
-Write-Host "MTP is skipped for Inkling: its native speculative head is DSpark."
+if ($targetIsInkling) { Write-Host "Inkling compatibility: testing native DSpark and compatible DFlash candidates; conventional draft-mtp is not assumed compatible with this GGUF." } else { Write-Host "Testing available compatible speculative decoding candidates, including MTP where the runtime/model exposes it." }
 try{
  foreach($c in $candidates){
   foreach($b in $batches){
