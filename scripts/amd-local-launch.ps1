@@ -267,8 +267,8 @@ if ($loadedProfile) {
             $UbatchSizeOverride = [int]$loadedProfile.ubatch
         }
         if (-not $PSBoundParameters.ContainsKey("KvCacheType") -and $loadedProfile.kv_cache) { $KvCacheType = [string]$loadedProfile.kv_cache }
-        if (-not $PSBoundParameters.ContainsKey("SpecType") -and $loadedProfile.type) {
-            $SpecType = [string]$loadedProfile.type
+        if (-not $PSBoundParameters.ContainsKey("SpecType") -and ($loadedProfile.spec_type -or $loadedProfile.type)) {
+            $SpecType = [string]$(if ($loadedProfile.spec_type) { $loadedProfile.spec_type } else { $loadedProfile.type })
             if ($loadedProfile.draft_model) { $SpecDraftModel = [string]$loadedProfile.draft_model }
             if ($loadedProfile.n_max) { $SpecDraftNMax = [int]$loadedProfile.n_max }
         }
