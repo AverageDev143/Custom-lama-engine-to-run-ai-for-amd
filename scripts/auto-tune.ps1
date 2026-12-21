@@ -77,7 +77,29 @@ foreach($ctx in $contexts){
  if($best -or $gpuFault){break}
 }
 if(!$best){throw "No safe configuration passed real inference. Logs: $logDir"}
-# With a known-good context, climb GPU layer count while holding all other variables fixed.
+# Expand context from the first known-good point before spending time on GPU-layer tuning.
+$contextCandidates=@(8192,12288,16384,24576,32768,40960,49152,65536,81920,98304,131072)|Where-Object{$_ -gt $best.context}
+foreach($ctx in $contextCandidates){
+ $ramNow=Get-FreeRamMiB;if($ramNow -lt $RamReserveMiB){break}
+ $tag="maxctx-c$ctx-g$($best.gpu_layers)";$out=Join-Path $logDir "$tag.out.log";$err=Join-Path $logDir "$tag.err.log";$p=$null
+ try{
+  $a=@("--model",$Model,"--host","127.0.0.1","--port","$Port","--api-key",$ApiKey,"--parallel","1","--ctx-size","$ctx","--fit-ctx","$ctx","--fit","on","--fit-target","$([math]::Max(1024,$heap-$gpuBudget))","--n-gpu-layers","$($best.gpu_layers)","--batch-size","64","--ubatch-size","32","--slots")
+  if($fa){$a+=@("--flash-attn","on")};if($kvk -and $kvv){$a+=@("--cache-type-k","f16","--cache-type-v","f16")}
+  $q=@($a|ForEach-Object{'"'+([string]$_).Replace('"','\"')+'"'})
+  $p=Start-Process -FilePath $ServerPath -ArgumentList ($q -join " ") -WorkingDirectory (Split-Path $ServerPath -Parent) -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+  $ready=$false;$until=(Get-Date).AddSeconds(100);while((Get-Date)-lt $until){$p.Refresh();if($p.HasExited){break};try{Invoke-RestMethod "http://127.0.0.1:$Port/health" -TimeoutSec 2|Out-Null;$ready=$true;break}catch{};Start-Sleep -Milliseconds 350}
+  if(!$ready){throw "Server did not become healthy."}
+  $body=@{model=$Model;messages=@(@{role="user";content="Reply ready."});max_tokens=8;temperature=0;stream=$false}|ConvertTo-Json -Depth 8
+  $null=Invoke-RestMethod -Uri "http://127.0.0.1:$Port/v1/chat/completions" -Method Post -Headers @{Authorization="Bearer $ApiKey"} -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 120
+  $best.context=$ctx;Write-Host "Higher context passed: $ctx tokens" -ForegroundColor Green
+ }catch{
+  $logText="";foreach($f in @($out,$err)){if(Test-Path $f){$logText+=(Get-Content $f -Raw -ErrorAction SilentlyContinue)}}
+  if($logText -match '(?i)device lost|device fault|VK_ERROR_DEVICE_LOST|ErrorDeviceLost'){$gpuFault=$true;Write-Warning "Vulkan device lost at context $ctx; retaining last known-good context."}
+  else{Write-Host "Context $ctx rejected; retaining last known-good context." -ForegroundColor DarkYellow}
+  break
+ }finally{Stop-Server $p;Start-Sleep -Seconds 2}
+}
+# With a known-good maximum context, climb GPU layer count while holding context fixed.
 $bestCtx=$best.context
 foreach($layer in $layers){
  if($layer -le $best.gpu_layers){continue}
