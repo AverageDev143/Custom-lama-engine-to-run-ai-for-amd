@@ -809,7 +809,21 @@ $profileToSave.version = 1
 $profileToSave.model = $Model
 $profileToSave.model_bytes = [int64](Get-Item -LiteralPath $Model).Length
 $profileToSave.context = [int]$actualContext
-$profileToSave.gpu_layers = if ($GpuLayers -match '^\\d+ New-Object 'System.Collections.Generic.List[object]'
+$profileToSave.gpu_layers = if ($GpuLayers -match '^[0-9]+$') { [int]$GpuLayers } else { $GpuLayers }
+$profileToSave.batch = [int]$batchSize
+$profileToSave.ubatch = [int]$ubatchSize
+$profileToSave.flash_attention = [bool](-not $NoFlashAttention -and $supportsFlashAttention)
+$profileToSave.kv_cache = $KvCacheType
+$profileToSave.spec_type = $SpecType
+$profileToSave.draft_model = $SpecDraftModel
+$profileToSave.n_max = $SpecDraftNMax
+$profileToSave.runtime_version = $versionOutput
+$profileToSave.last_launched = (Get-Date).ToString('o')
+$profileToSave.last_launch_smoke_test = 'passed'
+$profileToSave.profile_path = $profilePath
+[pscustomobject]$profileToSave | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $profilePath -Encoding UTF8
+Write-Host ("Model profile saved: {0}" -f $profilePath) -ForegroundColor Green
+$messages = New-Object 'System.Collections.Generic.List[object]'
 $messages.Add(@{ role="system"; content="You are a helpful assistant." })
 Write-Host ""
 Write-Host ("  +" + ("-" * 58) + "+") -ForegroundColor DarkCyan
@@ -878,7 +892,20 @@ while ($true) {
         $benchmarkProfile.model = (Resolve-Path $Model).Path
         $benchmarkProfile.model_bytes = [int64](Get-Item -LiteralPath $Model).Length
         $benchmarkProfile.context = [int]$Context
-        $benchmarkProfile.gpu_layers = if ($GpuLayers -match '^\\d+
+        $benchmarkProfile.gpu_layers = if ($GpuLayers -match '^[0-9]+$') { [int]$GpuLayers } else { $GpuLayers }
+        $benchmarkProfile.batch = [int]$selected.batch
+        $benchmarkProfile.ubatch = [int]$selected.ubatch
+        $benchmarkProfile.spec_type = [string]$selected.type
+        $benchmarkProfile.draft_model = [string]$selected.draft_model
+        $benchmarkProfile.n_max = [int]$selected.n_max
+        $benchmarkProfile.prefill_tps = [double]$selected.prefill_tps
+        $benchmarkProfile.generation_tps = [double]$selected.decode_tps
+        $benchmarkProfile.benchmark_results = @($selected.results)
+        $benchmarkProfile.benchmark_log_directory = [string]$selected.log_directory
+        $benchmarkProfile.benchmark_created = (Get-Date).ToString('o')
+        [pscustomobject]$benchmarkProfile | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $profilePath -Encoding UTF8
+        Write-Host ("Updated model profile: {0}" -f $profilePath) -ForegroundColor Green
+        Write-Host "Restarting chat with the selected profile..." -ForegroundColor Cyan
         & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
         return
     }
@@ -1033,7 +1060,7 @@ while ($true) {
         }
         Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         Write-Host "Reloading the current model and settings..." -ForegroundColor Cyan
-        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $SpecType -SpecDraftNMax $SpecDraftNMax -SpecDraftModel $SpecDraftModel -KvCacheType $KvCacheType -BatchSizeOverride $BatchSizeOverride -UbatchSizeOverride $UbatchSizeOverride -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $SpecType -SpecDraftNMax $SpecDraftNMax -SpecDraftModel $SpecDraftModel -KvCacheType $KvCacheType -BatchSizeOverride $BatchSizeOverride -UbatchSizeOverride $UbatchSizeOverride -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
         return
     } elseif ($command -eq "/benchmark") {
         Write-Host "Benchmarking this model. The current server will be stopped while isolated trials run." -ForegroundColor Cyan
