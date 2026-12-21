@@ -14,7 +14,9 @@ The project keeps its PowerShell launcher, Python model discovery and RAM prefli
 - The installer downloads that upstream archive directly, verifies its SHA-256 checksum, checks that the server enumerates Vulkan, and installs it privately. No compiler, CMake, Ninja, Git, or Vulkan SDK installation is needed.
 - Runtime location: `%LOCALAPPDATA%\AMDLocalAI\llama.cpp\upstream\v1.2.0\vulkan\`.
 - The previous Unsloth runtime may remain in the user's cache, but the launcher no longer selects or installs it.
-- Inkling GGUFs using the Unsloth-specific looped-layer layout are not compatible with stock upstream. The launcher blocks these files before GPU initialization. Use a mainline-compatible GGUF; the existing Unsloth-specific Inkling DFlash2 workflow is not supported by this runtime.
+- Inkling-2-Mini is not rejected by filename. Current upstream supports the mainline `inkling2_loop` GGUF architecture; legacy GGUFs using the old `inkling2` layout may still fail and must be replaced with a current mainline-layout file. The launcher lets the runtime validate the actual file instead of incorrectly blocking every Inkling model.
+- GPT-OSS models use an automatic CPU-MoE placement profile when the pinned server advertises `--cpu-moe`. This keeps expert tensors out of the WX 8200 while allowing other eligible layers to use Vulkan. Large GPT-OSS files can still create substantial system-RAM pressure, so the preflight warning remains.
+- The upstream Inkling speculative sidecar is DSpark. The launcher only auto-selects a current `dspark-Inkling-2-Mini-Q8_0.gguf` or BF16 sidecar; it deliberately ignores legacy `*_Old.gguf` and Unsloth DFlash2 files.
 
 ## Windows 11 requirements
 
@@ -74,7 +76,7 @@ Hermes can use the OpenAI-compatible endpoint. Google Antigravity CLI uses Gemin
 
 The launcher retains explicit speculative decoding options where the official runtime advertises support. A draft model must be compatible with the target model; compatibility is not inferred from filenames. Fork-specific draft formats and extensions are not guaranteed to work on upstream.
 
-Inkling-2-Mini's Unsloth-format target and its DFlash2 sidecar are intentionally not enabled with this stock upstream runtime. This is a model-format limitation, not a reason to silently fall back to a second runtime.
+Inkling-2-Mini mainline GGUFs can run on this runtime when they use the supported `inkling2_loop` architecture. Old-layout GGUFs cannot be repaired by re-quantizing the already-quantized GGUF; obtain a current mainline-layout GGUF instead. For speculative decoding, use the current upstream DSpark GGUF sidecar, not the older Unsloth DFlash2 adapter.
 
 ## Rust reliability checks
 
