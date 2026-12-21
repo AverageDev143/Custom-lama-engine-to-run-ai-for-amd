@@ -2,7 +2,6 @@
 param(
     [Parameter(Position=0)][string]$Model,
     [string]$ServerPath,
-    [ValidateSet("unsloth","upstream")][string]$RuntimeChannel = "unsloth",
     [ValidateRange(1024,262144)][int]$Context = 40960,
     [int]$Parallel = 1,
     [int]$Port = 9931,
@@ -229,26 +228,63 @@ if (-not $Model) {
     }
 }
 if (-not (Test-Path $Model -PathType Leaf)) { throw "Model file not found: $Model" }
-# Inkling files in the standard Unsloth/LM Studio model folders use Unsloth's
-# looped-layer GGUF layout and padded-vocabulary DSpark drafter format. The
-# pinned upstream release is stock mainline: it cannot load that target layout,
-# and it does not contain the open DSpark PR (#32218). Fail before Vulkan starts
-# instead of letting the server report misleading tensor-shape/GPU faults.
-$isInklingTarget = [IO.Path]::GetFileName($Model) -match '(?i)inkling-?2?-?mini|inkling2'
-if ($RuntimeChannel -eq "upstream" -and $isInklingTarget) {
-    throw @"
-Inkling-2-Mini is incompatible with the selected stock upstream runtime.
-Your selected GGUF is in the Unsloth layout; upstream requires a separate
-Mainline_Support target GGUF. Stock upstream also does not include the DSpark
-support branch, so its mainline drafter cannot be used with this runtime.
 
-Use the matching Unsloth runtime and the existing Unsloth model/drafter files:
-  .\run-ai.ps1 -RuntimeChannel unsloth
-
-This exits before starting llama-server or initializing Vulkan. Your model
-files are not modified. The default runtime is already 'unsloth'.
-"@
+# Load a profile only for this exact GGUF path and file size.
+$Model = (Resolve-Path -LiteralPath $Model).Path
+$profileRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\profiles"
+New-Item -ItemType Directory -Force -Path $profileRoot | Out-Null
+$profileLeaf = [IO.Path]::GetFileNameWithoutExtension($Model) -replace '[^a-zA-Z0-9._-]','_'
+$profileHashBytes = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($Model.ToLowerInvariant()))
+$profileHash = ([BitConverter]::ToString($profileHashBytes)).Replace('-','').Substring(0,16).ToLowerInvariant()
+$profilePath = Join-Path $profileRoot ("{0}-{1}.json" -f $profileLeaf,$profileHash)
+$legacyProfilePath = Join-Path $profileRoot "auto-tune.json"
+$loadedProfile = $null
+if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
+    try { $loadedProfile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json } catch { Write-Warning "Ignoring unreadable model profile: $($_.Exception.Message)" }
 }
+if (-not $loadedProfile -and (Test-Path -LiteralPath $legacyProfilePath -PathType Leaf)) {
+    try {
+        $legacy = Get-Content -LiteralPath $legacyProfilePath -Raw | ConvertFrom-Json
+        if ($legacy.model -and ([IO.Path]::GetFullPath([string]$legacy.model) -ieq $Model) -and
+            [int64]$legacy.model_bytes -eq [int64](Get-Item -LiteralPath $Model).Length) {
+            $loadedProfile = $legacy
+            Write-Host "Migrating matching legacy tuning profile to this model's dedicated profile." -ForegroundColor Cyan
+        }
+    } catch { Write-Warning "Could not read legacy tuning profile: $($_.Exception.Message)" }
+}
+if ($loadedProfile) {
+    if (-not $loadedProfile.model -or [IO.Path]::GetFullPath([string]$loadedProfile.model) -ine $Model -or
+        ($loadedProfile.model_bytes -and [int64]$loadedProfile.model_bytes -ne [int64](Get-Item -LiteralPath $Model).Length)) {
+        Write-Warning "Saved profile does not match this exact model file; ignoring it."
+        $loadedProfile = $null
+    } else {
+        Write-Host ("Loaded model profile: {0}" -f $profilePath) -ForegroundColor Cyan
+        if (-not $PSBoundParameters.ContainsKey("Context") -and $loadedProfile.context) { $Context = [int]$loadedProfile.context }
+        if (-not $PSBoundParameters.ContainsKey("GpuLayers") -and $null -ne $loadedProfile.gpu_layers) { $GpuLayers = [string]$loadedProfile.gpu_layers }
+        if ($BatchSizeOverride -eq 0 -and $UbatchSizeOverride -eq 0 -and $loadedProfile.batch -and $loadedProfile.ubatch) {
+            $BatchSizeOverride = [int]$loadedProfile.batch
+            $UbatchSizeOverride = [int]$loadedProfile.ubatch
+        }
+        if (-not $PSBoundParameters.ContainsKey("KvCacheType") -and $loadedProfile.kv_cache) { $KvCacheType = [string]$loadedProfile.kv_cache }
+        if (-not $PSBoundParameters.ContainsKey("NoFlashAttention") -and $loadedProfile.flash_attention -eq $false) { $NoFlashAttention = $true }
+        if (-not $PSBoundParameters.ContainsKey("SpecType") -and ($loadedProfile.spec_type -or $loadedProfile.type)) {
+            $SpecType = [string]$(if ($loadedProfile.spec_type) { $loadedProfile.spec_type } else { $loadedProfile.type })
+            if ($loadedProfile.draft_model) { $SpecDraftModel = [string]$loadedProfile.draft_model }
+            if ($loadedProfile.n_max) { $SpecDraftNMax = [int]$loadedProfile.n_max }
+        }
+        if ($loadedProfile.gpu_fault_seen) {
+            Write-Warning "This profile recorded a previous Vulkan device fault during a higher-setting trial. The saved passing settings are being applied, but monitor stability."
+        }
+        Write-Host ("Profile settings: context={0:N0}, GPU layers={1}, batch={2}, ubatch={3}, KV={4}, speculation={5}" -f $Context,$GpuLayers,$(if($BatchSizeOverride){$BatchSizeOverride}else{'default'}),$(if($UbatchSizeOverride){$UbatchSizeOverride}else{'default'}),$KvCacheType,$(if($SpecType -eq 'none'){'off'}else{$SpecType})) -ForegroundColor Green
+    }
+}
+# Model support is decided by the GGUF/runtime, not by filename alone.
+# Inkling-2-Mini has both legacy and mainline looped GGUF layouts; current
+# upstream supports the mainline inkling2_loop layout. Do not reject all files
+# named Inkling: let the pinned runtime validate the actual architecture.
+$modelFileName = [IO.Path]::GetFileName($Model)
+$isInklingTarget = $modelFileName -match '(?i)inkling-?2?-?mini|inkling2'
+$isGptOssTarget = $modelFileName -match '(?i)gpt-oss'
 if ($Context -lt 512 -or $Parallel -lt 1) { throw "Context must be >= 512 and Parallel must be >= 1." }
 $preflight = Join-Path $PSScriptRoot "preflight-model.py"
 $preflightArgs = @($preflight, (Resolve-Path $Model).Path, "--requested-context", "$Context", "--json")
@@ -270,43 +306,46 @@ if ($preflightResult.risk -eq "high") {
 # context cap is applied later only if the launcher must use CPU inference.
 Write-Host ("Preflight: {0} GiB model; {1} GiB RAM available; risk={2}" -f $preflightResult.model_size_gib,$preflightResult.available_ram_gib,$preflightResult.risk) -ForegroundColor Cyan
 if (-not $ServerPath) {
-    # Prefer this project's own runtime and build outputs. Never borrow a
-    # globally installed server that may belong to LM Studio or another app.
-    $runtimeRoot = Join-Path $env:LOCALAPPDATA ("AMDLocalAI\llama.cpp\" + $RuntimeChannel)
-    $candidates = @(
-        (Join-Path $runtimeRoot "current\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\Release\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\RelWithDebInfo\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\Release\llama-server.exe")
-    )
-    $ServerPath = $candidates | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
-    if (-not $ServerPath) {
-        # Versioned installs live below .runtime\\llama.cpp\\<build-tag>, not
-        # necessarily in a fixed "current" directory. Search the private tree first.
-        $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
-            Sort-Object -Property FullName -Descending | Select-Object -First 1
-        if ($privateServer) { $ServerPath = $privateServer.FullName }
-    }
-    if (-not $ServerPath) {
+    # The project now has one runtime only: the pinned official upstream
+    # llama.cpp v1.2.0 Vulkan build. Never select stale local builds or forks.
+    $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\upstream\v1.2.0\vulkan"
+    $ServerPath = Join-Path $runtimeRoot "llama-server.exe"
+    if (-not (Test-Path -LiteralPath $ServerPath -PathType Leaf)) {
         $installer = Join-Path $PSScriptRoot "install-llama-cpp.ps1"
-        if (-not (Test-Path $installer -PathType Leaf)) { throw "Private llama.cpp installer not found: $installer" }
-        # The installer may emit status text as well as its path. Do not trust
-        # pipeline output; verify the installed executable directly on disk.
-        & $installer -Backend $(if ($RuntimeChannel -eq "upstream") { "upstream-vulkan" } else { "auto" })
-        $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
-            Sort-Object -Property FullName -Descending | Select-Object -First 1
-        if ($privateServer) { $ServerPath = $privateServer.FullName }
+        if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+            throw "Official llama.cpp v1.2.0 Vulkan installer not found: $installer"
+        }
+        $installerOutput = @(& $installer)
+        if ($LASTEXITCODE -ne 0) {
+            throw "The isolated official llama.cpp installer failed (exit $LASTEXITCODE)."
+        }
+        # The installer writes the verified executable path to the success
+        # pipeline. Capture it explicitly; otherwise ServerPath remains unset.
+        $installedServerPath = [string]($installerOutput | Where-Object {
+            $_ -is [string] -and $_.Trim().EndsWith("llama-server.exe",[StringComparison]::OrdinalIgnoreCase)
+        } | Select-Object -Last 1)
+        if ([string]::IsNullOrWhiteSpace($installedServerPath) -or
+            -not (Test-Path -LiteralPath $installedServerPath -PathType Leaf)) {
+            throw "The installer completed without returning a valid isolated llama-server.exe path."
+        }
+        $ServerPath = [IO.Path]::GetFullPath($installedServerPath)
     }
 }
-if (-not $ServerPath -or -not (Test-Path $ServerPath -PathType Leaf)) { throw "llama-server.exe is unavailable. Re-run to install the private runtime, or pass -ServerPath explicitly." }
+$expectedRuntimeRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "AMDLocalAI\\llama.cpp\\upstream\\v1.2.0\\vulkan"))
+$actualServerPath = [IO.Path]::GetFullPath($ServerPath)
+if (-not $actualServerPath.StartsWith($expectedRuntimeRoot + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
+    throw "Runtime isolation check failed. The official v1.2.0 launcher may only use its private runtime under $expectedRuntimeRoot. Remove -ServerPath overrides."
+}
+if (-not (Test-Path -LiteralPath $actualServerPath -PathType Leaf)) {
+    throw "The isolated official llama.cpp v1.2.0 server is unavailable: $actualServerPath"
+}
+$ServerPath = $actualServerPath
 $os = Get-CimInstance Win32_OperatingSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $computer = Get-CimInstance Win32_ComputerSystem
 $ramGiB = [math]::Round($computer.TotalPhysicalMemory / 1GB, 1)
 Write-Host ""
-Write-Host ("AMD Local Engine - protected launch ({0} runtime)" -f $RuntimeChannel) -ForegroundColor Cyan
+Write-Host "AMD Local Engine - protected launch (official llama.cpp v1.2.0 Vulkan)" -ForegroundColor Cyan
 Write-Host ("CPU: {0}" -f $cpu.Name)
 Write-Host ("RAM: {0} GiB total; {1} GiB currently free" -f $ramGiB, [math]::Round($os.FreePhysicalMemory / 1MB, 1))
 Write-Host "GPU inventory:"
@@ -466,6 +505,20 @@ finally {
     $ErrorActionPreference = $previousErrorActionPreference
 }
 $supportsMoeCacheFit = $helpOutput -match '(?m)--moe-cache-fit'
+$supportsCpuMoe = $helpOutput -match '(?m)--cpu-moe'
+$supportsNCpuMoe = $helpOutput -match '(?m)--n-cpu-moe'
+# GPT-OSS MXFP4 can exceed the practical VRAM budget when all expert tensors
+# are assigned to Vulkan. Keep MoE experts in host memory while still allowing
+# dense/shared layers and attention to use the WX 8200. This is conditional on
+# the exact pinned server advertising the option.
+if ($isGptOssTarget) {
+    if ($supportsCpuMoe) {
+        $argsList += "--cpu-moe"
+        Write-Host "GPT-OSS profile: MoE expert weights stay in system memory; Vulkan handles eligible non-expert layers." -ForegroundColor Cyan
+    } else {
+        Write-Warning "This llama.cpp build does not expose --cpu-moe; GPT-OSS may exceed the configured Vulkan memory budget."
+    }
+}
 $supportsMoeCacheCpuShare = $helpOutput -match '(?m)--moe-cache-cpu-share'
 $supportsLazyMode = $helpOutput -match '(?m)--lazy-mode'
 $supportsCacheTypeK = $helpOutput -match '(?m)--cache-type-k'
@@ -496,80 +549,35 @@ if ($supportsCacheTypeK -and $supportsCacheTypeV) {
     Write-Warning "This llama.cpp build does not advertise both KV cache type flags; keeping its default cache precision."
 }
 
-# Inkling-2-Mini: prefer its matching DFlash2 sidecar, quantized to Q4_K_M.
-# The BF16 sidecar is often too large for this 8 GB eGPU alongside the target
-# model. Quantize once into the private AMDLocalAI cache; never modify LM Studio
-# or Hugging Face source files. DSpark is deliberately not auto-selected here.
-if ($SpecType -eq "none" -and -not $NoAutoDraft -and -not $CpuOnly -and [IO.Path]::GetFileName($Model) -match '(?i)inkling-2-mini|inkling2') {
-    $draftRoots = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($root in @(
+# Official upstream Inkling uses DSpark, not the Unsloth DFlash2 sidecar.
+# Ignore legacy *_Old.gguf and DFlash2 files; only select a current matching
+# DSpark artifact whose name indicates the supported upstream format.
+if ($isInklingTarget -and $SpecType -eq "none" -and -not $NoAutoDraft -and -not $CpuOnly) {
+    $draftRoots = @(
         (Join-Path $env:USERPROFILE ".lmstudio\models"),
         (Join-Path $env:USERPROFILE ".cache\lm-studio\models"),
-        (Join-Path $env:LOCALAPPDATA "Unsloth"),
         (Join-Path $env:LOCALAPPDATA "AMDLocalAI\drafters"),
         $env:HF_HUB_CACHE,
-        $(if ($env:HF_HOME) { Join-Path $env:HF_HOME "hub" } else { Join-Path $env:USERPROFILE ".cache\huggingface\hub" }),
-        $(if ($env:XDG_CACHE_HOME -and -not $env:HF_HOME -and -not $env:HF_HUB_CACHE) { Join-Path $env:XDG_CACHE_HOME "huggingface\hub" } else { $null })
-    )) {
-        if ($root -and (Test-Path -LiteralPath $root -PathType Container) -and -not $draftRoots.Contains([IO.Path]::GetFullPath($root))) {
-            [void]$draftRoots.Add([IO.Path]::GetFullPath($root))
-        }
-    }
-    $dflashMatches = @()
+        $(if ($env:HF_HOME) { Join-Path $env:HF_HOME "hub" } else { Join-Path $env:USERPROFILE ".cache\huggingface\hub" })
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique
+    $dsparkMatches = @()
     foreach ($draftRoot in $draftRoots) {
         try {
-            $dflashMatches += @(Get-ChildItem -LiteralPath $draftRoot -Filter "*.gguf" -File -Recurse -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -match '(?i)^Inkling-2-Mini-DFlash2.*\.gguf$' })
+            $dsparkMatches += @(Get-ChildItem -LiteralPath $draftRoot -Filter "*.gguf" -File -Recurse -ErrorAction SilentlyContinue |
+                Where-Object {
+                    $_.Name -match '(?i)^dspark-Inkling-2-Mini-(Q8_0|BF16)\.gguf$'
+                })
         } catch {}
     }
-    $q4Draft = $dflashMatches | Where-Object { $_.Name -match '(?i)Q4_(K_M|0)' } | Select-Object -First 1
-    if (-not $q4Draft) {
-        $bf16Draft = $dflashMatches | Where-Object { $_.Name -match '(?i)BF16|F16' } | Select-Object -First 1
-        if ($bf16Draft) {
-            $quantizer = Get-ChildItem -Path (Split-Path $ServerPath -Parent) -Filter "llama-quantize.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $quantizer) {
-                $quantizer = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp") -Filter "llama-quantize.exe" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            }
-            if (-not $quantizer) {
-                throw "Found the Inkling DFlash2 BF16 draft, but llama-quantize.exe is missing. Install a runtime package that includes llama-quantize.exe, then rerun. The source draft was not modified."
-            }
-            $draftCache = Join-Path $stateRoot "drafters"
-            New-Item -ItemType Directory -Force -Path $draftCache | Out-Null
-            $q4Path = Join-Path $draftCache "Inkling-2-Mini-DFlash2-Q4_K_M-align32.gguf"
-            $needsQuantize = $true
-            if (Test-Path -LiteralPath $q4Path -PathType Leaf) {
-                $sourceInfo = Get-Item -LiteralPath $bf16Draft.FullName
-                $targetInfo = Get-Item -LiteralPath $q4Path
-                if ($targetInfo.LastWriteTimeUtc -ge $sourceInfo.LastWriteTimeUtc -and $targetInfo.Length -gt 0) { $needsQuantize = $false }
-            }
-            if ($needsQuantize) {
-                Write-Host ("Quantizing Inkling DFlash2 to Q4_K_M: {0}" -f $bf16Draft.FullName) -ForegroundColor Cyan
-                $previousErrorActionPreference = $ErrorActionPreference
-                try {
-                    $ErrorActionPreference = "Continue"
-                    & $quantizer.FullName "--override-kv" "general.alignment=int:32" $bf16Draft.FullName $q4Path "Q4_K_M"
-                    $quantizeExit = $LASTEXITCODE
-                } finally {
-                    $ErrorActionPreference = $previousErrorActionPreference
-                }
-                if ($quantizeExit -ne 0 -or -not (Test-Path -LiteralPath $q4Path -PathType Leaf) -or (Get-Item -LiteralPath $q4Path).Length -le 0) {
-                    Remove-Item -LiteralPath $q4Path -Force -ErrorAction SilentlyContinue
-                    throw "DFlash2 Q4_K_M quantization failed (exit $quantizeExit). The original BF16 draft was left untouched."
-                }
-                Write-Host ("Created cached Q4_K_M draft ({0:N2} GiB)." -f ((Get-Item -LiteralPath $q4Path).Length / 1GB)) -ForegroundColor Green
-            } else {
-                Write-Host "Using cached Q4_K_M DFlash2 draft." -ForegroundColor Green
-            }
-            $q4Draft = Get-Item -LiteralPath $q4Path
-        }
-    }
-    if ($q4Draft) {
-        $SpecType = "draft-dflash2"
+    $dspark = $dsparkMatches | Where-Object { $_.Name -match '(?i)Q8_0' } | Select-Object -First 1
+    if (-not $dspark) { $dspark = $dsparkMatches | Where-Object { $_.Name -match '(?i)BF16' } | Select-Object -First 1 }
+    if ($dspark -and $helpOutput -match '(?m)--spec-type') {
+        $SpecType = "draft-dspark"
+        $SpecDraftModel = $dspark.FullName
         $SpecDraftNMax = 7
-        $SpecDraftModel = $q4Draft.FullName
-        Write-Host ("Auto-enabled Inkling DFlash2 Q4 draft: {0}" -f $SpecDraftModel) -ForegroundColor Cyan
+        Write-Host ("Auto-enabled official Inkling DSpark draft: {0}" -f $SpecDraftModel) -ForegroundColor Cyan
     } else {
-        Write-Host "No Inkling DFlash2 Q4/BF16 sidecar found; using normal decoding. DSpark is not auto-selected." -ForegroundColor Yellow
+        Write-Host "No current upstream Inkling DSpark sidecar found; using normal decoding. Legacy DSpark *_Old and DFlash2 files are skipped." -ForegroundColor Yellow
     }
 }
 if (-not $NoMoeCacheFit) {
@@ -793,6 +801,27 @@ try {
     if (Test-Path $stdoutLog) { Get-Content $stdoutLog -Tail 30 }
     throw "GPU/server started its HTTP endpoint but failed an actual inference request. $($_.Exception.Message)"
 }
+# Persist the configuration only after the normal launcher has completed a real inference smoke test.
+$profileToSave = [ordered]@{}
+if ($loadedProfile) { foreach ($property in $loadedProfile.PSObject.Properties) { $profileToSave[$property.Name] = $property.Value } }
+$profileToSave.version = 1
+$profileToSave.model = $Model
+$profileToSave.model_bytes = [int64](Get-Item -LiteralPath $Model).Length
+$profileToSave.context = if ($actualContext) { [int]$actualContext } else { [int]$Context }
+$profileToSave.gpu_layers = if ($GpuLayers -match '^[0-9]+$') { [int]$GpuLayers } else { $GpuLayers }
+$profileToSave.batch = [int]$batchSize
+$profileToSave.ubatch = [int]$ubatchSize
+$profileToSave.flash_attention = [bool](-not $NoFlashAttention -and $supportsFlashAttention)
+$profileToSave.kv_cache = $KvCacheType
+$profileToSave.spec_type = $SpecType
+$profileToSave.draft_model = $SpecDraftModel
+$profileToSave.n_max = $SpecDraftNMax
+$profileToSave.runtime_version = $versionOutput
+$profileToSave.last_launched = (Get-Date).ToString('o')
+$profileToSave.last_launch_smoke_test = 'passed'
+$profileToSave.profile_path = $profilePath
+[pscustomobject]$profileToSave | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $profilePath -Encoding UTF8
+Write-Host ("Model profile saved: {0}" -f $profilePath) -ForegroundColor Green
 $messages = New-Object 'System.Collections.Generic.List[object]'
 $messages.Add(@{ role="system"; content="You are a helpful assistant." })
 Write-Host ""
@@ -838,7 +867,7 @@ while ($true) {
         }
         Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         Write-Host "Reloading the current model and settings..." -ForegroundColor Cyan
-        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $SpecType -SpecDraftNMax $SpecDraftNMax -SpecDraftModel $SpecDraftModel -KvCacheType $KvCacheType -BatchSizeOverride $BatchSizeOverride -UbatchSizeOverride $UbatchSizeOverride -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $SpecType -SpecDraftNMax $SpecDraftNMax -SpecDraftModel $SpecDraftModel -KvCacheType $KvCacheType -BatchSizeOverride $BatchSizeOverride -UbatchSizeOverride $UbatchSizeOverride -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
         return
     } elseif ($command -eq "/benchmark") {
         Write-Host "Benchmarking this model. The current server will be stopped while isolated trials run." -ForegroundColor Cyan
@@ -848,16 +877,37 @@ while ($true) {
         }
         Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         $benchmarkScript = Join-Path $PSScriptRoot "auto-spec.ps1"
-        $profilePath = Join-Path $stateRoot "benchmark-selected.json"
-        if (Test-Path -LiteralPath $profilePath) { Remove-Item -LiteralPath $profilePath -Force }
-        & $benchmarkScript -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port ($Port + 1) -FitTargetMiB $FitTargetMiB -GpuLayers $GpuLayers -ApiKey $ApiKey -KvCacheType $KvCacheType -MaxGpuUsageMiB $MaxGpuUsageMiB -OutputProfile $profilePath -BenchmarkOnly
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $profilePath)) {
+        $benchmarkOutputPath = Join-Path $stateRoot "benchmark-selected.json"
+        if (Test-Path -LiteralPath $benchmarkOutputPath) { Remove-Item -LiteralPath $benchmarkOutputPath -Force }
+        & $benchmarkScript -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port ($Port + 1) -FitTargetMiB $FitTargetMiB -GpuLayers $GpuLayers -ApiKey $ApiKey -KvCacheType $KvCacheType -MaxGpuUsageMiB $MaxGpuUsageMiB -OutputProfile $benchmarkOutputPath -BenchmarkOnly
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $benchmarkOutputPath)) {
             throw "Benchmark did not produce a safe selected profile. Review the benchmark logs under $stateRoot."
         }
-        $selected = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
-        Write-Host ("Selected {0}: batch={1}, ubatch={2}, decode={3:N2} tok/s, prefill={4:N2} tok/s" -f $selected.name,$selected.batch,$selected.ubatch,$selected.decode_tps,$selected.prefill_tps) -ForegroundColor Green
+        $selected = Get-Content -LiteralPath $benchmarkOutputPath -Raw | ConvertFrom-Json
+        Write-Host ("Selected {0}: batch={1}, ubatch={2}, prefill={3:N2} tok/s, generation={4:N2} tok/s" -f $selected.name,$selected.batch,$selected.ubatch,$selected.prefill_tps,$selected.decode_tps) -ForegroundColor Green
+        $benchmarkProfile = [ordered]@{}
+        if (Test-Path -LiteralPath $profilePath) { $existingProfile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json; foreach ($property in $existingProfile.PSObject.Properties) { $benchmarkProfile[$property.Name] = $property.Value } }
+        $benchmarkProfile.version = 1
+        $benchmarkProfile.model = (Resolve-Path $Model).Path
+        $benchmarkProfile.model_bytes = [int64](Get-Item -LiteralPath $Model).Length
+        $benchmarkProfile.context = [int]$Context
+        $benchmarkProfile.gpu_layers = if ($GpuLayers -match '^[0-9]+$') { [int]$GpuLayers } else { $GpuLayers }
+        $benchmarkProfile.batch = [int]$selected.batch
+        $benchmarkProfile.ubatch = [int]$selected.ubatch
+        $benchmarkProfile.spec_type = [string]$selected.type
+        $benchmarkProfile.draft_model = [string]$selected.draft_model
+        $benchmarkProfile.n_max = [int]$selected.n_max
+        $benchmarkProfile.prefill_tps = [double]$selected.prefill_tps
+        $benchmarkProfile.generation_tps = [double]$selected.decode_tps
+        $benchmarkProfile.prefill_ms = [double]$selected.prefill_ms
+        $benchmarkProfile.generation_ms = [double]$selected.decode_ms
+        $benchmarkProfile.benchmark_results = @($selected.results)
+        $benchmarkProfile.benchmark_log_directory = [string]$selected.log_directory
+        $benchmarkProfile.benchmark_created = (Get-Date).ToString('o')
+        [pscustomobject]$benchmarkProfile | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $profilePath -Encoding UTF8
+        Write-Host ("Updated model profile: {0}" -f $profilePath) -ForegroundColor Green
         Write-Host "Restarting chat with the selected profile..." -ForegroundColor Cyan
-        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
         return
     }
     $messages.Add(@{ role="user"; content=$prompt })
@@ -928,6 +978,12 @@ while ($true) {
         }
         if ($promptTokens -eq 0 -and $timings.prompt_n) { $promptTokens = [int]$timings.prompt_n }
         if ($generatedTokens -eq 0 -and $timings.predicted_n) { $generatedTokens = [int]$timings.predicted_n }
+        $prefillSeconds = $null
+        $generationSeconds = $null
+        if ($timings -and $timings.prompt_ms -gt 0) { $prefillSeconds = [double]$timings.prompt_ms / 1000.0 }
+        elseif ($promptTps -gt 0 -and $promptTokens -gt 0) { $prefillSeconds = $promptTokens / $promptTps }
+        if ($timings -and $timings.predicted_ms -gt 0) { $generationSeconds = [double]$timings.predicted_ms / 1000.0 }
+        elseif ($generationTps -gt 0 -and $generatedTokens -gt 0) { $generationSeconds = $generatedTokens / $generationTps }
         $stats = @()
         if ($null -ne $promptTps) { $stats += ("Prompt processing (prefill): {0:N1} tok/s" -f $promptTps) }
         else { $stats += "Prompt processing: n/a" }
@@ -944,7 +1000,8 @@ while ($true) {
         Write-Host "    Decode " -NoNewline -ForegroundColor DarkGray
         if ($null -ne $generationTps) { Write-Host ("{0:N1} tok/s" -f $generationTps) -ForegroundColor Green }
         else { Write-Host "n/a" -ForegroundColor DarkGray }
-        Write-Host ("  {0} prompt | {1} generated | {2:N1}s" -f $promptTokens,$generatedTokens,$watch.Elapsed.TotalSeconds) -ForegroundColor DarkGray
+        Write-Host ("  {0} prompt | {1} generated | {2:N1}s total" -f $promptTokens,$generatedTokens,$watch.Elapsed.TotalSeconds) -ForegroundColor DarkGray
+        Write-Host ("  Prefill time: {0} | Generation time: {1}" -f $(if($null -ne $prefillSeconds){"{0:N2}s" -f $prefillSeconds}else{"n/a"}),$(if($null -ne $generationSeconds){"{0:N2}s" -f $generationSeconds}else{"n/a"})) -ForegroundColor DarkGray
         $messages.Add(@{ role="assistant"; content=$answer })
     } catch {
         Write-Warning "Chat request failed: $_"
