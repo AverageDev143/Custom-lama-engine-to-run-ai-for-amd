@@ -267,6 +267,7 @@ if ($loadedProfile) {
             $UbatchSizeOverride = [int]$loadedProfile.ubatch
         }
         if (-not $PSBoundParameters.ContainsKey("KvCacheType") -and $loadedProfile.kv_cache) { $KvCacheType = [string]$loadedProfile.kv_cache }
+        if (-not $PSBoundParameters.ContainsKey("NoFlashAttention") -and $loadedProfile.flash_attention -eq $false) { $NoFlashAttention = $true }
         if (-not $PSBoundParameters.ContainsKey("SpecType") -and ($loadedProfile.spec_type -or $loadedProfile.type)) {
             $SpecType = [string]$(if ($loadedProfile.spec_type) { $loadedProfile.spec_type } else { $loadedProfile.type })
             if ($loadedProfile.draft_model) { $SpecDraftModel = [string]$loadedProfile.draft_model }
@@ -808,7 +809,7 @@ if ($loadedProfile) { foreach ($property in $loadedProfile.PSObject.Properties) 
 $profileToSave.version = 1
 $profileToSave.model = $Model
 $profileToSave.model_bytes = [int64](Get-Item -LiteralPath $Model).Length
-$profileToSave.context = [int]$actualContext
+$profileToSave.context = if ($actualContext) { [int]$actualContext } else { [int]$Context }
 $profileToSave.gpu_layers = if ($GpuLayers -match '^[0-9]+$') { [int]$GpuLayers } else { $GpuLayers }
 $profileToSave.batch = [int]$batchSize
 $profileToSave.ubatch = [int]$ubatchSize
@@ -1079,7 +1080,7 @@ while ($true) {
         $selected = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
         Write-Host ("Selected {0}: batch={1}, ubatch={2}, decode={3:N2} tok/s, prefill={4:N2} tok/s" -f $selected.name,$selected.batch,$selected.ubatch,$selected.decode_tps,$selected.prefill_tps) -ForegroundColor Green
         Write-Host "Restarting chat with the selected profile..." -ForegroundColor Cyan
-        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
         return
     }
     $messages.Add(@{ role="user"; content=$prompt })
@@ -1188,7 +1189,7 @@ while ($true) {
         [pscustomobject]$benchmarkProfile | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $profilePath -Encoding UTF8
         Write-Host ("Updated model profile: {0}" -f $profilePath) -ForegroundColor Green
         Write-Host "Restarting chat with the selected profile..." -ForegroundColor Cyan
-        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
         return
     }
     $messages.Add(@{ role="user"; content=$prompt })
@@ -1342,7 +1343,7 @@ while ($true) {
         }
         Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         Write-Host "Reloading the current model and settings..." -ForegroundColor Cyan
-        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $SpecType -SpecDraftNMax $SpecDraftNMax -SpecDraftModel $SpecDraftModel -KvCacheType $KvCacheType -BatchSizeOverride $BatchSizeOverride -UbatchSizeOverride $UbatchSizeOverride -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $SpecType -SpecDraftNMax $SpecDraftNMax -SpecDraftModel $SpecDraftModel -KvCacheType $KvCacheType -BatchSizeOverride $BatchSizeOverride -UbatchSizeOverride $UbatchSizeOverride -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
         return
     } elseif ($command -eq "/benchmark") {
         Write-Host "Benchmarking this model. The current server will be stopped while isolated trials run." -ForegroundColor Cyan
@@ -1361,7 +1362,7 @@ while ($true) {
         $selected = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
         Write-Host ("Selected {0}: batch={1}, ubatch={2}, decode={3:N2} tok/s, prefill={4:N2} tok/s" -f $selected.name,$selected.batch,$selected.ubatch,$selected.decode_tps,$selected.prefill_tps) -ForegroundColor Green
         Write-Host "Restarting chat with the selected profile..." -ForegroundColor Cyan
-        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
         return
     }
     $messages.Add(@{ role="user"; content=$prompt })
