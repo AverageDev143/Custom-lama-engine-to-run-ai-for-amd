@@ -899,6 +899,8 @@ while ($true) {
         $benchmarkProfile.n_max = [int]$selected.n_max
         $benchmarkProfile.prefill_tps = [double]$selected.prefill_tps
         $benchmarkProfile.generation_tps = [double]$selected.decode_tps
+        $benchmarkProfile.prefill_ms = [double]$selected.prefill_ms
+        $benchmarkProfile.generation_ms = [double]$selected.decode_ms
         $benchmarkProfile.benchmark_results = @($selected.results)
         $benchmarkProfile.benchmark_log_directory = [string]$selected.log_directory
         $benchmarkProfile.benchmark_created = (Get-Date).ToString('o')
