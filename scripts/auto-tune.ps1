@@ -94,8 +94,8 @@ foreach($layer in $layers){
  }catch{
   $logText="";foreach($f in @($out,$err)){if(Test-Path $f){$logText+=(Get-Content $f -Raw -ErrorAction SilentlyContinue)}}
   if($logText -match '(?i)device lost|device fault|VK_ERROR_DEVICE_LOST|ErrorDeviceLost'){$gpuFault=$true;Write-Warning "Vulkan device lost at $layer layers; retaining last known-good profile."}
-  else{Write-Host "Layer count $layer rejected; retaining last known-good profile." -ForegroundColor DarkYellow}
-  break
+  else{Write-Host "Layer count $layer rejected; trying the next lower candidate." -ForegroundColor DarkYellow}
+  if($gpuFault){break}
  }finally{Stop-Server $p;Start-Sleep -Seconds 2}
 }
 $best|Add-Member -NotePropertyName gpu_fault_seen -NotePropertyValue $gpuFault -Force
