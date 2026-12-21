@@ -2,7 +2,6 @@
 param(
     [Parameter(Position=0)][string]$Model,
     [string]$ServerPath,
-    [ValidateSet("unsloth","upstream")][string]$RuntimeChannel = "unsloth",
     [ValidateRange(1024,262144)][int]$Context = 40960,
     [int]$Parallel = 1,
     [int]$Port = 9931,
@@ -235,18 +234,14 @@ if (-not (Test-Path $Model -PathType Leaf)) { throw "Model file not found: $Mode
 # and it does not contain the open DSpark PR (#32218). Fail before Vulkan starts
 # instead of letting the server report misleading tensor-shape/GPU faults.
 $isInklingTarget = [IO.Path]::GetFileName($Model) -match '(?i)inkling-?2?-?mini|inkling2'
-if ($RuntimeChannel -eq "upstream" -and $isInklingTarget) {
+if ($isInklingTarget) {
     throw @"
-Inkling-2-Mini is incompatible with the selected stock upstream runtime.
-Your selected GGUF is in the Unsloth layout; upstream requires a separate
-Mainline_Support target GGUF. Stock upstream also does not include the DSpark
-support branch, so its mainline drafter cannot be used with this runtime.
-
-Use the matching Unsloth runtime and the existing Unsloth model/drafter files:
-  .\run-ai.ps1 -RuntimeChannel unsloth
+Inkling-2-Mini GGUF is incompatible with this official upstream runtime.
+The selected file uses an Unsloth-specific model layout. Use a verified
+mainline-compatible Inkling GGUF before testing this model with this engine.
 
 This exits before starting llama-server or initializing Vulkan. Your model
-files are not modified. The default runtime is already 'unsloth'.
+files are not modified.
 "@
 }
 if ($Context -lt 512 -or $Parallel -lt 1) { throw "Context must be >= 512 and Parallel must be >= 1." }
@@ -270,43 +265,46 @@ if ($preflightResult.risk -eq "high") {
 # context cap is applied later only if the launcher must use CPU inference.
 Write-Host ("Preflight: {0} GiB model; {1} GiB RAM available; risk={2}" -f $preflightResult.model_size_gib,$preflightResult.available_ram_gib,$preflightResult.risk) -ForegroundColor Cyan
 if (-not $ServerPath) {
-    # Prefer this project's own runtime and build outputs. Never borrow a
-    # globally installed server that may belong to LM Studio or another app.
-    $runtimeRoot = Join-Path $env:LOCALAPPDATA ("AMDLocalAI\llama.cpp\" + $RuntimeChannel)
-    $candidates = @(
-        (Join-Path $runtimeRoot "current\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\Release\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build\bin\RelWithDebInfo\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\llama-server.exe"),
-        (Join-Path $PSScriptRoot "..\build-x64-windows-vulkan-release\bin\Release\llama-server.exe")
-    )
-    $ServerPath = $candidates | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
-    if (-not $ServerPath) {
-        # Versioned installs live below .runtime\\llama.cpp\\<build-tag>, not
-        # necessarily in a fixed "current" directory. Search the private tree first.
-        $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
-            Sort-Object -Property FullName -Descending | Select-Object -First 1
-        if ($privateServer) { $ServerPath = $privateServer.FullName }
-    }
-    if (-not $ServerPath) {
+    # The project now has one runtime only: the pinned official upstream
+    # llama.cpp v1.2.0 Vulkan build. Never select stale local builds or forks.
+    $runtimeRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\llama.cpp\upstream\v1.2.0\vulkan"
+    $ServerPath = Join-Path $runtimeRoot "llama-server.exe"
+    if (-not (Test-Path -LiteralPath $ServerPath -PathType Leaf)) {
         $installer = Join-Path $PSScriptRoot "install-llama-cpp.ps1"
-        if (-not (Test-Path $installer -PathType Leaf)) { throw "Private llama.cpp installer not found: $installer" }
-        # The installer may emit status text as well as its path. Do not trust
-        # pipeline output; verify the installed executable directly on disk.
-        & $installer -Backend $(if ($RuntimeChannel -eq "upstream") { "upstream-vulkan" } else { "auto" })
-        $privateServer = Get-ChildItem -Path $runtimeRoot -Filter "llama-server.exe" -File -Recurse -ErrorAction SilentlyContinue |
-            Sort-Object -Property FullName -Descending | Select-Object -First 1
-        if ($privateServer) { $ServerPath = $privateServer.FullName }
+        if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+            throw "Official llama.cpp v1.2.0 Vulkan installer not found: $installer"
+        }
+        $installerOutput = @(& $installer)
+        if ($LASTEXITCODE -ne 0) {
+            throw "The isolated official llama.cpp installer failed (exit $LASTEXITCODE)."
+        }
+        # The installer writes the verified executable path to the success
+        # pipeline. Capture it explicitly; otherwise ServerPath remains unset.
+        $installedServerPath = [string]($installerOutput | Where-Object {
+            $_ -is [string] -and $_.Trim().EndsWith("llama-server.exe",[StringComparison]::OrdinalIgnoreCase)
+        } | Select-Object -Last 1)
+        if ([string]::IsNullOrWhiteSpace($installedServerPath) -or
+            -not (Test-Path -LiteralPath $installedServerPath -PathType Leaf)) {
+            throw "The installer completed without returning a valid isolated llama-server.exe path."
+        }
+        $ServerPath = [IO.Path]::GetFullPath($installedServerPath)
     }
 }
-if (-not $ServerPath -or -not (Test-Path $ServerPath -PathType Leaf)) { throw "llama-server.exe is unavailable. Re-run to install the private runtime, or pass -ServerPath explicitly." }
+$expectedRuntimeRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "AMDLocalAI\\llama.cpp\\upstream\\v1.2.0\\vulkan"))
+$actualServerPath = [IO.Path]::GetFullPath($ServerPath)
+if (-not $actualServerPath.StartsWith($expectedRuntimeRoot + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
+    throw "Runtime isolation check failed. The official v1.2.0 launcher may only use its private runtime under $expectedRuntimeRoot. Remove -ServerPath overrides."
+}
+if (-not (Test-Path -LiteralPath $actualServerPath -PathType Leaf)) {
+    throw "The isolated official llama.cpp v1.2.0 server is unavailable: $actualServerPath"
+}
+$ServerPath = $actualServerPath
 $os = Get-CimInstance Win32_OperatingSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $computer = Get-CimInstance Win32_ComputerSystem
 $ramGiB = [math]::Round($computer.TotalPhysicalMemory / 1GB, 1)
 Write-Host ""
-Write-Host ("AMD Local Engine - protected launch ({0} runtime)" -f $RuntimeChannel) -ForegroundColor Cyan
+Write-Host "AMD Local Engine - protected launch (official llama.cpp v1.2.0 Vulkan)" -ForegroundColor Cyan
 Write-Host ("CPU: {0}" -f $cpu.Name)
 Write-Host ("RAM: {0} GiB total; {1} GiB currently free" -f $ramGiB, [math]::Round($os.FreePhysicalMemory / 1MB, 1))
 Write-Host "GPU inventory:"
