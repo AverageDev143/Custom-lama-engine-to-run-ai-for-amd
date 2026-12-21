@@ -232,7 +232,7 @@ if (-not (Test-Path $Model -PathType Leaf)) { throw "Model file not found: $Mode
 # Per-model tuning profiles. The full normalized path is hashed so two GGUFs
 # with the same filename in different repositories never share settings.
 $Model = (Resolve-Path -LiteralPath $Model).Path
-$profileRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\\profiles"
+$profileRoot = Join-Path $env:LOCALAPPDATA "AMDLocalAI\profiles"
 New-Item -ItemType Directory -Force -Path $profileRoot | Out-Null
 $profileLeaf = [IO.Path]::GetFileNameWithoutExtension($Model) -replace '[^a-zA-Z0-9._-]','_'
 $profileHashBytes = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($Model.ToLowerInvariant()))
@@ -879,7 +879,7 @@ while ($true) {
         $benchmarkProfile.model_bytes = [int64](Get-Item -LiteralPath $Model).Length
         $benchmarkProfile.context = [int]$Context
         $benchmarkProfile.gpu_layers = if ($GpuLayers -match '^\\d+
-        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -RuntimeChannel $RuntimeChannel -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
+        & $PSCommandPath -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port $Port -ApiKey $ApiKey -FitTargetMiB $FitTargetMiB -MaxGpuUsageMiB $MaxGpuUsageMiB -GpuLayers $GpuLayers -SpecType $selected.type -SpecDraftNMax $selected.n_max -SpecDraftModel $selected.draft_model -KvCacheType $KvCacheType -BatchSizeOverride $selected.batch -UbatchSizeOverride $selected.ubatch -NoMoeCacheFit:$NoMoeCacheFit -NoFlashAttention:$NoFlashAttention
         return
     }
     $messages.Add(@{ role="user"; content=$prompt })
