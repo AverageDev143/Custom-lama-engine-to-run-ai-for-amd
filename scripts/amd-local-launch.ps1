@@ -877,13 +877,13 @@ while ($true) {
         }
         Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
         $benchmarkScript = Join-Path $PSScriptRoot "auto-spec.ps1"
-        $profilePath = Join-Path $stateRoot "benchmark-selected.json"
-        if (Test-Path -LiteralPath $profilePath) { Remove-Item -LiteralPath $profilePath -Force }
-        & $benchmarkScript -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port ($Port + 1) -FitTargetMiB $FitTargetMiB -GpuLayers $GpuLayers -ApiKey $ApiKey -KvCacheType $KvCacheType -MaxGpuUsageMiB $MaxGpuUsageMiB -OutputProfile $profilePath -BenchmarkOnly
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $profilePath)) {
+        $benchmarkOutputPath = Join-Path $stateRoot "benchmark-selected.json"
+        if (Test-Path -LiteralPath $benchmarkOutputPath) { Remove-Item -LiteralPath $benchmarkOutputPath -Force }
+        & $benchmarkScript -Model (Resolve-Path $Model).Path -ServerPath (Resolve-Path $ServerPath).Path -Context $Context -Parallel $Parallel -Port ($Port + 1) -FitTargetMiB $FitTargetMiB -GpuLayers $GpuLayers -ApiKey $ApiKey -KvCacheType $KvCacheType -MaxGpuUsageMiB $MaxGpuUsageMiB -OutputProfile $benchmarkOutputPath -BenchmarkOnly
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $benchmarkOutputPath)) {
             throw "Benchmark did not produce a safe selected profile. Review the benchmark logs under $stateRoot."
         }
-        $selected = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
+        $selected = Get-Content -LiteralPath $benchmarkOutputPath -Raw | ConvertFrom-Json
         Write-Host ("Selected {0}: batch={1}, ubatch={2}, prefill={3:N2} tok/s, generation={4:N2} tok/s" -f $selected.name,$selected.batch,$selected.ubatch,$selected.prefill_tps,$selected.decode_tps) -ForegroundColor Green
         $benchmarkProfile = [ordered]@{}
         if (Test-Path -LiteralPath $profilePath) { $existingProfile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json; foreach ($property in $existingProfile.PSObject.Properties) { $benchmarkProfile[$property.Name] = $property.Value } }
